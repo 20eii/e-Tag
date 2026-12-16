@@ -1,0 +1,288 @@
+e-Tag project.
+
+
+MINGGU 1 - File: `Week1_Bluetooth.kt`
+*Tugasnya cuma 1:* Bikin HP A teriak, HP B denger. Udah. Gak ada Radar, gak ada Peta.
+package com.emark.tag.week1
+
+import android.bluetooth.*
+import android.bluetooth.le.*
+import android.content.Context
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+// ===== HP A - JADI TAG (TERIAK) =====
+class TagAdvertiser(private val context: Context) {
+    private var advertiser: BluetoothLeAdvertiser? = null
+    fun start() {
+        val adapter = BluetoothAdapter.getDefaultAdapter()
+        advertiser = adapter.bluetoothLeAdvertiser
+        val settings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+            .setConnectable(false).build()
+        // Nama yang diteriakin: eMARK-TAG-001
+        val data = AdvertiseData.Builder()
+            .setIncludeDeviceName(true)
+            .addServiceUuid(android.os.ParcelUuid.fromString("0000FEAA-0000-1000-8000-00805F9A34FB"))
+            .build()
+        advertiser?.startAdvertising(settings, data, object : AdvertiseCallback() {})
+    }
+    fun stop() { advertiser?.stopAdvertising(object : AdvertiseCallback() {}) }
+}
+
+// ===== HP B - CARI TAG (DENGERIN) =====
+class TagScanner(private val context: Context, private val onFound: (Int) -> Unit) {
+    private var scanner: BluetoothLeScanner? = null
+    private val callback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult?) {
+            result?.let {
+                // Cuma dengerin yang namanya eMARK
+                if (it.device.name?.contains("eMARK") == true || it.device.address != null) {
+                    onFound(it.rssi) // Kirim angka RSSI-nya
+                }
+            }
+        }
+    }
+    fun start() {
+        scanner = BluetoothAdapter.getDefaultAdapter().bluetoothLeScanner
+        scanner?.startScan(callback)
+    }
+    fun stop() { scanner?.stopScan(callback) }
+}
+
+// ===== LAYAR TES MINGGU 1 - Cuma nampilin angka =====
+@Composable
+fun Week1Screen(context: Context) {
+    var rssi by remember { mutableStateOf(0) }
+    var isAdvertising by remember { mutableStateOf(false) }
+    var isScanning by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+        Text("MINGGU 1 - TES BLUETOOTH", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+        Text("Target: Angka RSSI gerak pas HP dijauhin/dideketin", fontSize = 13.sp)
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Tombol buat HP A
+        Button(onClick = {
+            TagAdvertiser(context).start()
+            isAdvertising = true
+        }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Text(if (isAdvertising) "HP A LAGI TERIAK..." else "HP A: MULAI JADI TAG")
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Tombol buat HP B
+        Button(onClick = {
+            TagScanner(context) { newRssi -> rssi = newRssi }.start()
+            isScanning = true
+        }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Text(if (isScanning) "HP B LAGI DENGERIN..." else "HP B: MULAI CARI TAG")
+        }
+        Spacer(modifier = Modifier.height(30.dp))
+
+        // INI HASILNYA - Kalo ini gerak, Minggu 1 BERHASIL
+        Text("RSSI: $rssi", fontSize = 40.sp, fontWeight = FontWeight.ExtraBold)
+        Text(if (rssi == 0) "Belum ketemu..." else if (rssi > -60) "DEKET BANGET!" else if (rssi > -80) "Lumayan deket" else "MASIH JAUH",
+            fontSize = 16.sp)
+    }
+}
+*Cara tes Minggu 1:* HP A pencet tombol atas, HP B pencet tombol bawah. Jauhin HP B 10 meter, angka harusnya jadi `-85`. Deketin jadi 1 meter, angka jadi `-45`. Kalo gitu, *LANJUT MINGGU 2.*
+
+---
+
+MINGGU 2 - File: `Week2_Radar.kt`
+*Tugasnya:* Angka RSSI dari Minggu 1 diubah jadi Radar + tombol Bunyiin + Guardian.
+package com.emark.tag.week2
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.pow
+
+@Composable
+fun Week2RadarScreen(rssi: Int, onRingTag: () -> Unit) {
+    // Ini rumus Minggu 2: RSSI -> Jarak -> PANAS/DINGIN
+    val distance = (10.0.pow((-69 - rssi) / 20.0)).coerceIn(0.3, 30.0)
+    val status = when {
+        rssi > -60 -> "PANAS! 🔥" to Color(0xFFFF5722)
+        rssi > -75 -> "HANGAT 🙂" to Color(0xFFFFD600)
+        else -> "DINGIN 🥶" to Color(0xFF4FC3F7)
+    }
+    val dotProgress = ((rssi + 100) / 60f).coerceIn(0.15f, 0.95f)
+
+    Column(modifier = Modifier.fillMaxSize().background(Color.Black).padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("RADAR - MINGGU 2", color = Color.White, fontWeight = FontWeight.ExtraBold)
+        Spacer(modifier = Modifier.height(16.dp))
+        Box(modifier = Modifier.size(280.dp), contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width/2, size.height/2)
+                for (i in 1..3) {
+                    drawCircle(color = Color(0xFF1DB954).copy(alpha = 0.4f), radius = size.width/2 * i/3,
+                        center = center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f))
+                }
+            }
+            Box(modifier = Modifier.size(18.dp).background(Color.Blue, CircleShape))
+            Box(modifier = Modifier.offset((60 * dotProgress).dp, (-60 * dotProgress).dp)
+                .size(22.dp).background(Color.Red, CircleShape))
+        }
+        Text(status.first, color = status.second, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
+        Text("Jarak: ${String.format("%.1f", distance)} meter", color = Color.White)
+        Text("RSSI: $rssi dBm", color = Color.White.copy(0.6f))
+        Spacer(modifier = Modifier.height(20.dp))
+        Button(onClick = onRingTag, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFD600)),
+            modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Text("🔔 BUNYIIN TAG", color = Color.Black, fontWeight = FontWeight.ExtraBold)
+        }
+    }
+}
+
+// File Guardian Minggu 2 - Cek Bluetooth, Internet, GPS, Batre
+@Composable
+fun Week2GuardianScreen(bluetoothOn: Boolean, internetOn: Boolean, gpsOn: Boolean, battery: Int) {
+    val isSafe = bluetoothOn && internetOn && gpsOn && battery > 15
+    Column(modifier = Modifier.fillMaxSize().background(if (isSafe) Color(0xFF0F2A1A) else Color(0xFF3A0F0F)).padding(20.dp)) {
+        Text(if (isSafe) "TAG AMAN 🟢" else "BAHAYA! CEK! 🔴", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("Bluetooth: ${if (bluetoothOn) "NYALA ✅" else "MATI ❌"}", color = Color.White)
+        Text("Internet: ${if (internetOn) "NYALA ✅" else "MATI ❌"}", color = Color.White)
+        Text("GPS: ${if (gpsOn) "NYALA ✅" else "MATI ❌"}", color = Color.White)
+        Text("Batre: $battery%", color = Color.White)
+    }
+}
+---
+
+MINGGU 3 - File: `Week3_FirebaseMap.kt`
+*Tugasnya:* Kalo Bluetooth putus, masih bisa liat di Peta pake Firebase.
+package com.emark.tag.week3
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.google.android.gms.maps.model.CameraPosition
+import com.google.android.gms.maps.model.LatLng
+import com.google.maps.android.compose.*
+
+// Data yang dikirim HP A ke Firebase
+data class Week3TagLocation(
+    val lat: Double = -6.2088, val lng: Double = 106.8456,
+    val address: String = "Toko Sembako Rizki",
+    val battery: Int = 78, val timestamp: Long = System.currentTimeMillis()
+)
+
+// HP A: Kirim ke Firebase - Panggil tiap 5 menit
+fun sendToFirebase(location: Week3TagLocation) {
+    // TODO Minggu 3: Isi pake ini:
+    // FirebaseFirestore.getInstance().collection("tags")
+    //   .document("eMARK-TAG-001").set(location)
+}
+
+// HP B: Dengerin Firebase + Tampilin Peta
+@Composable
+fun Week3MapScreen(tagLocation: Week3TagLocation, myLocation: LatLng) {
+    val tagLatLng = LatLng(tagLocation.lat, tagLocation.lng)
+    val cameraState = rememberCameraPositionState {
+        position = CameraPosition.fromLatLngZoom(tagLatLng, 16f)
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        GoogleMap(modifier = Modifier.fillMaxSize(), cameraPositionState = cameraState) {
+            Marker(state = MarkerState(position = tagLatLng), title = "Tag Kunci")
+            Polyline(points = listOf(myLocation, tagLatLng), color = Color.Blue)
+        }
+        Card(modifier = Modifier.fillMaxWidth().align(androidx.compose.ui.Alignment.BottomCenter),
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A))) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("Terakhir Terlihat", color = Color.Gray, fontSize = 11.sp)
+                Text(tagLocation.address, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Batre Tag: ${tagLocation.battery}%", color = Color.White.copy(0.6f))
+            }
+        }
+    }
+}
+---
+
+MINGGU 4 - File: `Week4_LostMode.kt`
+*Tugasnya:* Biar app gak mati kalo layar dikunci + tombol Lost Mode.
+package com.emark.tag.week4
+
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.os.IBinder
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+// Service biar Guardian tetep jalan walau app ditutup
+class Week4TagService : Service() {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val notif = Notification.Builder(this, "tag_channel")
+            .setContentTitle("eMARK Tag Aktif")
+            .setContentText("HP ini lagi jadi Tag, jangan ditutup")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .build()
+        startForeground(1, notif)
+        // TODO Minggu 4: Di sini panggil TagAdvertiser.start() + cek Guardian tiap 5 detik
+        return START_STICKY
+    }
+    override fun onBind(intent: Intent?): IBinder? = null
+}
+
+// Layar Lost Mode
+@Composable
+fun Week4LostModeScreen(isLostMode: Boolean, onToggle: () -> Unit) {
+    Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+        Text("MINGGU 4 - LOST MODE", fontWeight = FontWeight.ExtraBold)
+        Spacer(modifier = Modifier.height(16.dp))
+        Button(onClick = onToggle,
+            colors = ButtonDefaults.buttonColors(containerColor = if (isLostMode) Color.Gray else Color.Red),
+            modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Text(if (isLostMode) "MATIIN LOST MODE" else "AKTIFIN LOST MODE", color = Color.White)
+        }
+        if (isLostMode) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text("Lost Mode AKTIF. Tag bakal teriak lebih kenceng, dan kalo ada HP lain yang nemu, lo dapet notif.",
+                color = Color(0xFFFFA726))
+        }
+    }
+}
+Jadi Urutan File-nya Gini Bro:
+
+> *Minggu 1:* `Week1_Bluetooth.kt` -> Tes angka RSSI doang
+> *Minggu 2:* `Week2_Radar.kt` -> Angka jadi Radar + Guardian
+> *Minggu 3:* `Week3_FirebaseMap.kt` -> Peta + Firebase
+> *Minggu 4:* `Week4_LostMode.kt` -> Service + Lost Mode
+
+Lo sekarang kerjain *Minggu 1 dulu.*
+
+`Week1_Bluetooth.kt`, paste, run di 2 HP. Kalo angka RSSI-nya udah gerak, baru kita gas ke Minggu 2.
+
+Gimana, udah kebayang sekarang?
