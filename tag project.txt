@@ -1,288 +1,741 @@
-e-Tag project.
+================================================================================
+DOKUMENTASI & KODE FINAL INTEGRASI LMC STUDIO & MODUL e-TAG (MINGGU 1-4)
+Aplikasi: eMARK
+================================================================================
+
+DAFTAR ISI:
+1. Ringkasan Arsitektur & File Utama
+2. Kode Week4TagService.kt (Notifikasi Peringatan Guardian Real-Time)
+3. Kode ExperimentalFeatureBridge.kt & Integrasi Minimal MainActivity.kt
+4. Kode MainCameraLifecycleController.kt (Idempotent CameraX Bind/Unbind)
+5. Kode CameraSessionStateHolder.kt (Pemulihan Zoom & Aspect Ratio)
+6. Kode RssiSmoother.kt (EMA Smoothing RSSI)
+7. Kode RadarDistanceMapper.kt (Pemetaan Zona & Estimasi Meter)
+8. Kode BleAdvertiseErrorMapper.kt & BleScanErrorMapper.kt
+9. Skenario Uji Praktis 2 HP (Minggu 1-4)
+10. Checklist Verifikasi Akhir, Urutan Git, & Contoh Pesan Commit
+
+================================================================================
+1. RINGKASAN ARSITEKTUR & FILE UTAMA
+================================================================================
+- ExperimentalFeatureBridge.kt    : Jembatan tunggal untuk meminimalkan diff
+                                    pada MainActivity.kt.
+- MainCameraLifecycleController.kt: Pengendali bind/unbind CameraX idempotent
+                                    dengan Mutex dan guard state isBound.
+- CameraSessionStateHolder.kt     : Penyimpan & pemulih zoomRatio dan
+                                    aspectRatioPreset saat CameraX re-bind.
+- ETagModuleNavigation.kt         : Host navigasi internal tab pill
+                                    (ETagModuleHost) untuk Minggu 1-4.
+- Week1_Bluetooth.kt              : TagAdvertiser, TagScanner, dan error mapper.
+- Week2_Radar.kt                  : Radar & Guardian Status, RssiSmoother,
+                                    RadarDistanceMapper.
+- Week3_FirebaseMap.kt            : Peta & sinkronisasi lokasi real-time.
+- Week4_LostMode.kt               : Foreground Service (Week4TagService) &
+                                    notifikasi peringatan Guardian real-time.
 
 
-MINGGU 1 - File: `Week1_Bluetooth.kt`
-*Tugasnya cuma 1:* Bikin HP A teriak, HP B denger. Udah. Gak ada Radar, gak ada Peta.
-package com.emark.tag.week1
-
-import android.bluetooth.*
-import android.bluetooth.le.*
-import android.content.Context
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-
-// ===== HP A - JADI TAG (TERIAK) =====
-class TagAdvertiser(private val context: Context) {
-    private var advertiser: BluetoothLeAdvertiser? = null
-    fun start() {
-        val adapter = BluetoothAdapter.getDefaultAdapter()
-        advertiser = adapter.bluetoothLeAdvertiser
-        val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-            .setConnectable(false).build()
-        // Nama yang diteriakin: eMARK-TAG-001
-        val data = AdvertiseData.Builder()
-            .setIncludeDeviceName(true)
-            .addServiceUuid(android.os.ParcelUuid.fromString("0000FEAA-0000-1000-8000-00805F9A34FB"))
-            .build()
-        advertiser?.startAdvertising(settings, data, object : AdvertiseCallback() {})
-    }
-    fun stop() { advertiser?.stopAdvertising(object : AdvertiseCallback() {}) }
-}
-
-// ===== HP B - CARI TAG (DENGERIN) =====
-class TagScanner(private val context: Context, private val onFound: (Int) -> Unit) {
-    private var scanner: BluetoothLeScanner? = null
-    private val callback = object : ScanCallback() {
-        override fun onScanResult(callbackType: Int, result: ScanResult?) {
-            result?.let {
-                // Cuma dengerin yang namanya eMARK
-                if (it.device.name?.contains("eMARK") == true || it.device.address != null) {
-                    onFound(it.rssi) // Kirim angka RSSI-nya
-                }
-            }
-        }
-    }
-    fun start() {
-        scanner = BluetoothAdapter.getDefaultAdapter().bluetoothLeScanner
-        scanner?.startScan(callback)
-    }
-    fun stop() { scanner?.stopScan(callback) }
-}
-
-// ===== LAYAR TES MINGGU 1 - Cuma nampilin angka =====
-@Composable
-fun Week1Screen(context: Context) {
-    var rssi by remember { mutableStateOf(0) }
-    var isAdvertising by remember { mutableStateOf(false) }
-    var isScanning by remember { mutableStateOf(false) }
-
-    Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
-        Text("MINGGU 1 - TES BLUETOOTH", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
-        Text("Target: Angka RSSI gerak pas HP dijauhin/dideketin", fontSize = 13.sp)
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Tombol buat HP A
-        Button(onClick = {
-            TagAdvertiser(context).start()
-            isAdvertising = true
-        }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text(if (isAdvertising) "HP A LAGI TERIAK..." else "HP A: MULAI JADI TAG")
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Tombol buat HP B
-        Button(onClick = {
-            TagScanner(context) { newRssi -> rssi = newRssi }.start()
-            isScanning = true
-        }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text(if (isScanning) "HP B LAGI DENGERIN..." else "HP B: MULAI CARI TAG")
-        }
-        Spacer(modifier = Modifier.height(30.dp))
-
-        // INI HASILNYA - Kalo ini gerak, Minggu 1 BERHASIL
-        Text("RSSI: $rssi", fontSize = 40.sp, fontWeight = FontWeight.ExtraBold)
-        Text(if (rssi == 0) "Belum ketemu..." else if (rssi > -60) "DEKET BANGET!" else if (rssi > -80) "Lumayan deket" else "MASIH JAUH",
-            fontSize = 16.sp)
-    }
-}
-*Cara tes Minggu 1:* HP A pencet tombol atas, HP B pencet tombol bawah. Jauhin HP B 10 meter, angka harusnya jadi `-85`. Deketin jadi 1 meter, angka jadi `-45`. Kalo gitu, *LANJUT MINGGU 2.*
-
----
-
-MINGGU 2 - File: `Week2_Radar.kt`
-*Tugasnya:* Angka RSSI dari Minggu 1 diubah jadi Radar + tombol Bunyiin + Guardian.
-package com.emark.tag.week2
-
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlin.math.pow
-
-@Composable
-fun Week2RadarScreen(rssi: Int, onRingTag: () -> Unit) {
-    // Ini rumus Minggu 2: RSSI -> Jarak -> PANAS/DINGIN
-    val distance = (10.0.pow((-69 - rssi) / 20.0)).coerceIn(0.3, 30.0)
-    val status = when {
-        rssi > -60 -> "PANAS! 🔥" to Color(0xFFFF5722)
-        rssi > -75 -> "HANGAT 🙂" to Color(0xFFFFD600)
-        else -> "DINGIN 🥶" to Color(0xFF4FC3F7)
-    }
-    val dotProgress = ((rssi + 100) / 60f).coerceIn(0.15f, 0.95f)
-
-    Column(modifier = Modifier.fillMaxSize().background(Color.Black).padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("RADAR - MINGGU 2", color = Color.White, fontWeight = FontWeight.ExtraBold)
-        Spacer(modifier = Modifier.height(16.dp))
-        Box(modifier = Modifier.size(280.dp), contentAlignment = Alignment.Center) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width/2, size.height/2)
-                for (i in 1..3) {
-                    drawCircle(color = Color(0xFF1DB954).copy(alpha = 0.4f), radius = size.width/2 * i/3,
-                        center = center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f))
-                }
-            }
-            Box(modifier = Modifier.size(18.dp).background(Color.Blue, CircleShape))
-            Box(modifier = Modifier.offset((60 * dotProgress).dp, (-60 * dotProgress).dp)
-                .size(22.dp).background(Color.Red, CircleShape))
-        }
-        Text(status.first, color = status.second, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
-        Text("Jarak: ${String.format("%.1f", distance)} meter", color = Color.White)
-        Text("RSSI: $rssi dBm", color = Color.White.copy(0.6f))
-        Spacer(modifier = Modifier.height(20.dp))
-        Button(onClick = onRingTag, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFD600)),
-            modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text("🔔 BUNYIIN TAG", color = Color.Black, fontWeight = FontWeight.ExtraBold)
-        }
-    }
-}
-
-// File Guardian Minggu 2 - Cek Bluetooth, Internet, GPS, Batre
-@Composable
-fun Week2GuardianScreen(bluetoothOn: Boolean, internetOn: Boolean, gpsOn: Boolean, battery: Int) {
-    val isSafe = bluetoothOn && internetOn && gpsOn && battery > 15
-    Column(modifier = Modifier.fillMaxSize().background(if (isSafe) Color(0xFF0F2A1A) else Color(0xFF3A0F0F)).padding(20.dp)) {
-        Text(if (isSafe) "TAG AMAN 🟢" else "BAHAYA! CEK! 🔴", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-        Spacer(modifier = Modifier.height(16.dp))
-        Text("Bluetooth: ${if (bluetoothOn) "NYALA ✅" else "MATI ❌"}", color = Color.White)
-        Text("Internet: ${if (internetOn) "NYALA ✅" else "MATI ❌"}", color = Color.White)
-        Text("GPS: ${if (gpsOn) "NYALA ✅" else "MATI ❌"}", color = Color.White)
-        Text("Batre: $battery%", color = Color.White)
-    }
-}
----
-
-MINGGU 3 - File: `Week3_FirebaseMap.kt`
-*Tugasnya:* Kalo Bluetooth putus, masih bisa liat di Peta pake Firebase.
-package com.emark.tag.week3
-
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.google.android.gms.maps.model.CameraPosition
-import com.google.android.gms.maps.model.LatLng
-import com.google.maps.android.compose.*
-
-// Data yang dikirim HP A ke Firebase
-data class Week3TagLocation(
-    val lat: Double = -6.2088, val lng: Double = 106.8456,
-    val address: String = "Toko Sembako Rizki",
-    val battery: Int = 78, val timestamp: Long = System.currentTimeMillis()
-)
-
-// HP A: Kirim ke Firebase - Panggil tiap 5 menit
-fun sendToFirebase(location: Week3TagLocation) {
-    // TODO Minggu 3: Isi pake ini:
-    // FirebaseFirestore.getInstance().collection("tags")
-    //   .document("eMARK-TAG-001").set(location)
-}
-
-// HP B: Dengerin Firebase + Tampilin Peta
-@Composable
-fun Week3MapScreen(tagLocation: Week3TagLocation, myLocation: LatLng) {
-    val tagLatLng = LatLng(tagLocation.lat, tagLocation.lng)
-    val cameraState = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(tagLatLng, 16f)
-    }
-    Box(modifier = Modifier.fillMaxSize()) {
-        GoogleMap(modifier = Modifier.fillMaxSize(), cameraPositionState = cameraState) {
-            Marker(state = MarkerState(position = tagLatLng), title = "Tag Kunci")
-            Polyline(points = listOf(myLocation, tagLatLng), color = Color.Blue)
-        }
-        Card(modifier = Modifier.fillMaxWidth().align(androidx.compose.ui.Alignment.BottomCenter),
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A))) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("Terakhir Terlihat", color = Color.Gray, fontSize = 11.sp)
-                Text(tagLocation.address, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("Batre Tag: ${tagLocation.battery}%", color = Color.White.copy(0.6f))
-            }
-        }
-    }
-}
----
-
-MINGGU 4 - File: `Week4_LostMode.kt`
-*Tugasnya:* Biar app gak mati kalo layar dikunci + tombol Lost Mode.
+================================================================================
+2. KODE Week4TagService.kt (NOTIFIKASI PERINGATAN GUARDIAN REAL-TIME)
+================================================================================
 package com.emark.tag.week4
 
-import android.app.*
-import android.content.Context
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.emark.tag.week1.TagAdvertiser
+import com.emark.tag.week2.GuardianStatusMonitor
+import com.emark.tag.week2.GuardianTelemetry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
-// Service biar Guardian tetep jalan walau app ditutup
+private data class GuardianAlertSnapshot(
+    val isSafe: Boolean,
+    val isLostMode: Boolean,
+    val issuesSummary: String
+)
+
 class Week4TagService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var telemetryCollectJob: Job? = null
+    private var monitorJob: Job? = null
+    private var isLostModeActive = false
+    private var lastAlertSnapshot: GuardianAlertSnapshot? = null
+    private var tagAdvertiser: TagAdvertiser? = null
+    private lateinit var guardianMonitor: GuardianStatusMonitor
+
+    private val _latestTelemetry = MutableStateFlow(GuardianTelemetry())
+    val latestTelemetry: StateFlow<GuardianTelemetry> = _latestTelemetry.asStateFlow()
+
+    override fun onCreate() {
+        super.onCreate()
+        guardianMonitor = GuardianStatusMonitor(applicationContext)
+        ensureNotificationChannels()
+
+        tagAdvertiser = TagAdvertiser(applicationContext) { _, _ ->
+            // Status advertise dikelola di dalam service
+        }
+
+        telemetryCollectJob = serviceScope.launch {
+            guardianMonitor.telemetryFlow().collect { snapshot ->
+                _latestTelemetry.value = snapshot
+            }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notif = Notification.Builder(this, "tag_channel")
-            .setContentTitle("eMARK Tag Aktif")
-            .setContentText("HP ini lagi jadi Tag, jangan ditutup")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .build()
-        startForeground(1, notif)
-        // TODO Minggu 4: Di sini panggil TagAdvertiser.start() + cek Guardian tiap 5 detik
+        isLostModeActive = intent?.getBooleanExtra(Week4TagConstants.EXTRA_LOST_MODE, false) ?: false
+        lastAlertSnapshot = null
+
+        val initialAlert = buildAlertSnapshot(_latestTelemetry.value, isLostModeActive)
+        val notification = buildForegroundNotification(initialAlert)
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        } else {
+            0
+        }
+
+        ServiceCompat.startForeground(
+            this,
+            Week4TagConstants.NOTIFICATION_ID,
+            notification,
+            serviceType
+        )
+        lastAlertSnapshot = initialAlert
+
+        startActiveTagLoop()
         return START_STICKY
     }
+
+    private fun startActiveTagLoop() {
+        monitorJob?.cancel()
+        tagAdvertiser?.start()
+
+        monitorJob = serviceScope.launch {
+            while (isActive) {
+                val current = _latestTelemetry.value
+                val alertSnapshot = buildAlertSnapshot(current, isLostModeActive)
+
+                if (alertSnapshot != lastAlertSnapshot) {
+                    lastAlertSnapshot = alertSnapshot
+                    val manager = getSystemService(NotificationManager::class.java)
+                    manager?.notify(
+                        Week4TagConstants.NOTIFICATION_ID,
+                        buildForegroundNotification(alertSnapshot)
+                    )
+                }
+
+                val intervalMs = if (isLostModeActive) 3_000L else 5_000L
+                delay(intervalMs)
+            }
+        }
+    }
+
+    private fun buildAlertSnapshot(
+        telemetry: GuardianTelemetry,
+        lostMode: Boolean
+    ): GuardianAlertSnapshot {
+        val issues = buildList {
+            if (!telemetry.bluetoothOn) add("Bluetooth mati")
+            if (!telemetry.internetOn) add("Internet mati")
+            if (!telemetry.gpsOn) add("GPS mati")
+            if (telemetry.batteryPercent <= 15) add("Baterai ${telemetry.batteryPercent}%")
+        }
+
+        return GuardianAlertSnapshot(
+            isSafe = issues.isEmpty(),
+            isLostMode = lostMode,
+            issuesSummary = issues.joinToString(" • ")
+        )
+    }
+
+    private fun ensureNotificationChannels() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java) ?: return
+
+            if (manager.getNotificationChannel(Week4TagConstants.CHANNEL_ID) == null) {
+                val normalChannel = NotificationChannel(
+                    Week4TagConstants.CHANNEL_ID,
+                    Week4TagConstants.CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Menjaga status Tag eMARK dan pemantauan Guardian tetap aktif"
+                }
+                manager.createNotificationChannel(normalChannel)
+            }
+
+            val alertChannelId = "${Week4TagConstants.CHANNEL_ID}_alert"
+            if (manager.getNotificationChannel(alertChannelId) == null) {
+                val alertChannel = NotificationChannel(
+                    alertChannelId,
+                    "${Week4TagConstants.CHANNEL_NAME} (Peringatan)",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Peringatan saat kondisi Guardian tidak aman atau Lost Mode aktif"
+                }
+                manager.createNotificationChannel(alertChannel)
+            }
+        }
+    }
+
+    private fun buildForegroundNotification(alert: GuardianAlertSnapshot): Notification {
+        val useAlertChannel = !alert.isSafe || alert.isLostMode
+        val channelId = if (useAlertChannel) {
+            "${Week4TagConstants.CHANNEL_ID}_alert"
+        } else {
+            Week4TagConstants.CHANNEL_ID
+        }
+
+        val title = when {
+            !alert.isSafe && alert.isLostMode -> "BAHAYA! Lost Mode Aktif • Cek Perangkat"
+            !alert.isSafe -> "PERINGATAN GUARDIAN: Ada Status Mati/Rendah"
+            alert.isLostMode -> "eMARK Lost Mode AKTIF"
+            else -> "eMARK Tag Aktif"
+        }
+
+        val content = when {
+            !alert.isSafe -> alert.issuesSummary
+            alert.isLostMode -> "Mode pencarian aktif. Layanan tetap berjalan saat layar terkunci."
+            else -> "Semua status Guardian aman. HP aktif sebagai Tag."
+        }
+
+        return NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(content)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(
+                if (useAlertChannel) NotificationCompat.PRIORITY_HIGH
+                else NotificationCompat.PRIORITY_LOW
+            )
+            .build()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!isLostModeActive) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        monitorJob?.cancel()
+        telemetryCollectJob?.cancel()
+        tagAdvertiser?.stop()
+        tagAdvertiser = null
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 }
 
-// Layar Lost Mode
+
+================================================================================
+3. KODE ExperimentalFeatureBridge.kt & INTEGRASI MINIMAL MainActivity.kt
+================================================================================
+package com.emark.experimental
+
+import androidx.compose.runtime.Composable
+import com.emark.tag.nav.ETagModuleHost
+
 @Composable
-fun Week4LostModeScreen(isLostMode: Boolean, onToggle: () -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
-        Text("MINGGU 4 - LOST MODE", fontWeight = FontWeight.ExtraBold)
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(onClick = onToggle,
-            colors = ButtonDefaults.buttonColors(containerColor = if (isLostMode) Color.Gray else Color.Red),
-            modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text(if (isLostMode) "MATIIN LOST MODE" else "AKTIFIN LOST MODE", color = Color.White)
+fun ExperimentalFeatureBridge(
+    destination: ExperimentalDestination,
+    onDestinationChange: (ExperimentalDestination) -> Unit,
+    onReleaseMainCamera: () -> Unit,
+    onRestoreMainCamera: () -> Unit,
+    lmcScreen: @Composable (onBack: () -> Unit) -> Unit
+) {
+    ExperimentalHost(
+        destination = destination,
+        onDestinationChange = onDestinationChange,
+        onReleaseMainCamera = onReleaseMainCamera,
+        onRestoreMainCamera = onRestoreMainCamera,
+        lmcContent = lmcScreen,
+        etagContent = { onBack ->
+            ETagModuleHost(onNavigateBack = onBack)
         }
-        if (isLostMode) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text("Lost Mode AKTIF. Tag bakal teriak lebih kenceng, dan kalo ada HP lain yang nemu, lo dapet notif.",
-                color = Color(0xFFFFA726))
+    )
+}
+
+// --- Contoh pemanggilan minimal di dalam setContent MainActivity.kt ---
+val lifecycleOwner = LocalLifecycleOwner.current
+val scope = rememberCoroutineScope()
+var experimentalDestination by remember { mutableStateOf(ExperimentalDestination.NONE) }
+
+ExperimentalFeatureBridge(
+    destination = experimentalDestination,
+    onDestinationChange = { experimentalDestination = it },
+    onReleaseMainCamera = {
+        scope.launch {
+            cameraController.releaseCameraUseCases()
+        }
+    },
+    onRestoreMainCamera = {
+        scope.launch {
+            cameraController.bindCameraUseCasesIfNeeded(lifecycleOwner)
+        }
+    },
+    lmcScreen = { onBack ->
+        LmcStudioScreen(onNavigateBack = onBack)
+    }
+)
+
+
+================================================================================
+4. KODE MainCameraLifecycleController.kt (IDEMPOTENT CAMERAX)
+================================================================================
+package com.emark.camera.lifecycle
+
+import android.content.Context
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.UseCase
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class MainCameraLifecycleController(
+    private val context: Context,
+    private val buildUseCases: () -> List<UseCase>,
+    private val cameraSelector: CameraSelector = CameraSelector.DEFAULT_BACK_CAMERA,
+    private val onCameraBound: (Camera) -> Unit = {},
+    private val onCameraReleased: () -> Unit = {},
+    private val onError: (Throwable) -> Unit = {}
+) {
+    private val mutex = Mutex()
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var boundUseCases: List<UseCase> = emptyList()
+    private var activeCamera: Camera? = null
+
+    @Volatile
+    var isBound: Boolean = false
+        private set
+
+    private fun obtainProvider(onReady: (ProcessCameraProvider) -> Unit) {
+        val existing = cameraProvider
+        if (existing != null) {
+            onReady(existing)
+            return
+        }
+
+        val future = ProcessCameraProvider.getInstance(context.applicationContext)
+        future.addListener(
+            {
+                try {
+                    val provider = future.get()
+                    cameraProvider = provider
+                    onReady(provider)
+                } catch (t: Throwable) {
+                    onError(t)
+                }
+            },
+            ContextCompat.getMainExecutor(context.applicationContext)
+        )
+    }
+
+    suspend fun bindCameraUseCasesIfNeeded(lifecycleOwner: LifecycleOwner) {
+        mutex.withLock {
+            if (isBound && activeCamera != null) {
+                return
+            }
+
+            obtainProvider { provider ->
+                try {
+                    val useCases = buildUseCases()
+                    if (useCases.isEmpty()) return@obtainProvider
+
+                    provider.unbindAll()
+
+                    val camera = provider.bindToLifecycle(
+                        lifecycleOwner,
+                        cameraSelector,
+                        *useCases.toTypedArray()
+                    )
+                    boundUseCases = useCases
+                    activeCamera = camera
+                    isBound = true
+                    onCameraBound(camera)
+                } catch (t: Throwable) {
+                    isBound = false
+                    activeCamera = null
+                    boundUseCases = emptyList()
+                    onError(t)
+                }
+            }
+        }
+    }
+
+    suspend fun releaseCameraUseCases() {
+        mutex.withLock {
+            if (!isBound && activeCamera == null && boundUseCases.isEmpty()) {
+                return
+            }
+
+            obtainProvider { provider ->
+                try {
+                    if (boundUseCases.isNotEmpty()) {
+                        provider.unbind(*boundUseCases.toTypedArray())
+                    } else {
+                        provider.unbindAll()
+                    }
+                } catch (t: Throwable) {
+                    onError(t)
+                } finally {
+                    boundUseCases = emptyList()
+                    activeCamera = null
+                    isBound = false
+                    onCameraReleased()
+                }
+            }
+        }
+    }
+
+    suspend fun rebindUseCases(lifecycleOwner: LifecycleOwner) {
+        releaseCameraUseCases()
+        bindCameraUseCasesIfNeeded(lifecycleOwner)
+    }
+}
+
+
+================================================================================
+5. KODE CameraSessionStateHolder.kt (ZOOM & ASPECT RATIO)
+================================================================================
+package com.emark.camera.lifecycle
+
+import android.content.Context
+import android.util.Rational
+import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.lifecycle.LifecycleOwner
+
+enum class CameraAspectRatioPreset(
+    val label: String,
+    val cameraXRatio: Int,
+    val ratio: Rational
+) {
+    RATIO_4_3("4:3", AspectRatio.RATIO_4_3, Rational(4, 3)),
+    RATIO_16_9("16:9", AspectRatio.RATIO_16_9, Rational(16, 9)),
+    RATIO_1_1("1:1", AspectRatio.RATIO_4_3, Rational(1, 1))
+}
+
+data class CameraSessionConfig(
+    val zoomRatio: Float = 1.0f,
+    val aspectRatioPreset: CameraAspectRatioPreset = CameraAspectRatioPreset.RATIO_4_3
+)
+
+class CameraSessionStateHolder(
+    initialConfig: CameraSessionConfig = CameraSessionConfig()
+) {
+    var currentConfig: CameraSessionConfig = initialConfig
+        private set
+
+    fun buildResolutionSelector(): ResolutionSelector {
+        val strategy = AspectRatioStrategy(
+            currentConfig.aspectRatioPreset.cameraXRatio,
+            AspectRatioStrategy.FALLBACK_RULE_AUTO
+        )
+        return ResolutionSelector.Builder()
+            .setAspectRatioStrategy(strategy)
+            .build()
+    }
+
+    fun applyZoomToCamera(camera: Camera) {
+        val zoomState = camera.cameraInfo.zoomState.value
+        val targetZoom = if (zoomState != null) {
+            currentConfig.zoomRatio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+        } else {
+            currentConfig.zoomRatio.coerceAtLeast(0.5f)
+        }
+        camera.cameraControl.setZoomRatio(targetZoom)
+    }
+
+    suspend fun updateZoomRatio(
+        newZoomRatio: Float,
+        controller: MainCameraLifecycleController,
+        activeCamera: Camera?
+    ) {
+        currentConfig = currentConfig.copy(zoomRatio = newZoomRatio)
+        activeCamera?.let { applyZoomToCamera(it) }
+    }
+
+    suspend fun updateAspectRatio(
+        newPreset: CameraAspectRatioPreset,
+        controller: MainCameraLifecycleController,
+        lifecycleOwner: LifecycleOwner
+    ) {
+        if (currentConfig.aspectRatioPreset == newPreset) return
+        currentConfig = currentConfig.copy(aspectRatioPreset = newPreset)
+        controller.rebindUseCases(lifecycleOwner)
+    }
+}
+
+fun createMainCameraController(
+    context: Context,
+    previewViewSurfaceProvider: Preview.SurfaceProvider,
+    sessionHolder: CameraSessionStateHolder,
+    onBoundCameraReady: (Camera) -> Unit = {},
+    onError: (Throwable) -> Unit = {}
+): MainCameraLifecycleController {
+    return MainCameraLifecycleController(
+        context = context,
+        buildUseCases = {
+            val selector = sessionHolder.buildResolutionSelector()
+
+            val preview = Preview.Builder()
+                .setResolutionSelector(selector)
+                .build()
+                .also { it.setSurfaceProvider(previewViewSurfaceProvider) }
+
+            val imageCapture = ImageCapture.Builder()
+                .setResolutionSelector(selector)
+                .build()
+
+            listOf(preview, imageCapture)
+        },
+        onCameraBound = { boundCamera ->
+            sessionHolder.applyZoomToCamera(boundCamera)
+            onBoundCameraReady(boundCamera)
+        },
+        onError = onError
+    )
+}
+
+
+================================================================================
+6. KODE RssiSmoother.kt (EMA SMOOTHING RSSI)
+================================================================================
+package com.emark.tag.week2
+
+import kotlin.math.roundToInt
+
+class RssiSmoother(
+    private val alpha: Double = 0.35
+) {
+    private var currentSmoothed: Double? = null
+
+    init {
+        require(alpha in 0.05..1.0) { "alpha harus berada di rentang 0.05..1.0" }
+    }
+
+    fun update(rawRssi: Int): Int {
+        if (rawRssi == 0) {
+            reset()
+            return 0
+        }
+
+        val sample = rawRssi.toDouble()
+        val next = currentSmoothed?.let { prev ->
+            (alpha * sample) + ((1.0 - alpha) * prev)
+        } ?: sample
+
+        currentSmoothed = next
+        return next.roundToInt()
+    }
+
+    fun currentValue(): Int = currentSmoothed?.roundToInt() ?: 0
+
+    fun reset() {
+        currentSmoothed = null
+    }
+}
+
+
+================================================================================
+7. KODE RadarDistanceMapper.kt (ZONA & ESTIMASI METER)
+================================================================================
+package com.emark.tag.week2
+
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+enum class RadarProximityZone(
+    val label: String,
+    val badgeText: String
+) {
+    NO_SIGNAL("BELUM TERDETEKSI", "Menunggu sinyal BLE tag"),
+    VERY_CLOSE("SANGAT DEKAT", "Tag berada tepat di sekitar kamu"),
+    NEAR("DEKAT", "Tag dalam jangkauan dekat"),
+    MEDIUM("MENENGAH", "Tag terdeteksi di jarak menengah"),
+    FAR("JAUH", "Sinyal lemah, tag kemungkinan jauh atau terhalang")
+}
+
+data class RadarDistanceEstimate(
+    val rssiDbm: Int,
+    val zone: RadarProximityZone,
+    val estimatedMeters: Float?,
+    val formattedDistance: String
+)
+
+object RadarDistanceMapper {
+
+    fun map(
+        smoothedRssi: Int,
+        txPowerAtOneMeter: Double = -59.0,
+        pathLossExponent: Double = 2.4
+    ): RadarDistanceEstimate {
+        if (smoothedRssi == 0 || smoothedRssi < -120) {
+            return RadarDistanceEstimate(
+                rssiDbm = 0,
+                zone = RadarProximityZone.NO_SIGNAL,
+                estimatedMeters = null,
+                formattedDistance = "-- m"
+            )
+        }
+
+        val clampedRssi = smoothedRssi.coerceIn(-110, -25)
+        val exponent = (txPowerAtOneMeter - clampedRssi) / (10.0 * pathLossExponent.coerceIn(1.6, 4.0))
+        val rawMeters = 10.0.pow(exponent).coerceIn(0.2, 30.0)
+        val roundedMeters = ((rawMeters * 10.0).roundToInt() / 10.0).toFloat()
+
+        val zone = when {
+            clampedRssi >= -55 -> RadarProximityZone.VERY_CLOSE
+            clampedRssi >= -70 -> RadarProximityZone.NEAR
+            clampedRssi >= -85 -> RadarProximityZone.MEDIUM
+            else -> RadarProximityZone.FAR
+        }
+
+        val formatted = if (roundedMeters < 1.0f) {
+            val cm = (roundedMeters * 100f).roundToInt().coerceAtLeast(20)
+            "~$cm cm"
+        } else {
+            "~${String.format("%.1f", roundedMeters)} m"
+        }
+
+        return RadarDistanceEstimate(
+            rssiDbm = clampedRssi,
+            zone = zone,
+            estimatedMeters = roundedMeters,
+            formattedDistance = formatted
+        )
+    }
+}
+
+
+================================================================================
+8. KODE BleAdvertiseErrorMapper.kt & BleScanErrorMapper.kt
+================================================================================
+package com.emark.tag.week1
+
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.ScanCallback
+
+object BleAdvertiseErrorMapper {
+    fun toUserMessage(errorCode: Int): String {
+        return when (errorCode) {
+            AdvertiseCallback.ADVERTISE_FAILED_DATA_TOO_LARGE ->
+                "Gagal mulai Tag: data BLE terlalu besar. Pastikan nama perangkat tidak ikut dikirim dan payload cukup ringkas."
+            AdvertiseCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTISERS ->
+                "Gagal mulai Tag: slot BLE advertiser penuh. Hentikan sesi BLE lain lalu coba lagi."
+            AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED ->
+                "BLE Tag sudah aktif berjalan."
+            AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR ->
+                "Gagal mulai Tag: gangguan internal Bluetooth sistem. Coba matikan lalu nyalakan ulang Bluetooth HP."
+            AdvertiseCallback.ADVERTISE_FAILED_FEATURE_UNSUPPORTED ->
+                "Gagal mulai Tag: perangkat ini tidak mendukung mode BLE advertising."
+            else ->
+                "Gagal mulai Tag: kesalahan BLE tidak dikenal (kode $errorCode)."
         }
     }
 }
-Jadi Urutan File-nya Gini Bro:
 
-> *Minggu 1:* `Week1_Bluetooth.kt` -> Tes angka RSSI doang
-> *Minggu 2:* `Week2_Radar.kt` -> Angka jadi Radar + Guardian
-> *Minggu 3:* `Week3_FirebaseMap.kt` -> Peta + Firebase
-> *Minggu 4:* `Week4_LostMode.kt` -> Service + Lost Mode
+object BleScanErrorMapper {
+    fun toUserMessage(errorCode: Int): String {
+        return when (errorCode) {
+            ScanCallback.SCAN_FAILED_ALREADY_STARTED ->
+                "Pencarian BLE Tag sudah berjalan."
+            ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED ->
+                "Gagal mulai cari Tag: registrasi aplikasi ke BLE gagal. Coba ulangi beberapa saat lagi."
+            ScanCallback.SCAN_FAILED_INTERNAL_ERROR ->
+                "Gagal mulai cari Tag: gangguan internal Bluetooth sistem. Matikan lalu nyalakan ulang Bluetooth HP."
+            ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED ->
+                "Gagal mulai cari Tag: perangkat ini tidak mendukung fitur BLE scan yang diminta."
+            ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES ->
+                "Gagal mulai cari Tag: resource hardware BLE penuh. Tutup aplikasi pemindai lain lalu coba lagi."
+            ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY ->
+                "Gagal mulai cari Tag: terlalu sering start/stop scan. Tunggu sekitar 30 detik sebelum mencoba lagi."
+            else ->
+                "Gagal mulai cari Tag: kesalahan BLE scan tidak dikenal (kode $errorCode)."
+        }
+    }
+}
 
-Lo sekarang kerjain *Minggu 1 dulu.*
 
-`Week1_Bluetooth.kt`, paste, run di 2 HP. Kalo angka RSSI-nya udah gerak, baru kita gas ke Minggu 2.
+================================================================================
+9. SKENARIO UJI PRAKTIS 2 HP (MINGGU 1-4)
+================================================================================
+Peran: HP A = Tag (yang dipantau), HP B = Pencari (pemantau).
+Persiapan: Bluetooth, GPS/Lokasi, Internet aktif; izin runtime lengkap
+(termasuk POST_NOTIFICATIONS pada Android 13+).
 
-Gimana, udah kebayang sekarang?
+Langkah 1 - M1 • BLE:
+- HP A: tekan MULAI JADI TAG (TagAdvertiser).
+- HP B: tekan MULAI CARI TAG (TagScanner).
+- Dekatkan (0.5-1 m) lalu jauhkan HP B; pastikan RSSI naik-turun dan sharedRssi
+  terbarui di ETagModuleHost.
+
+Langkah 2 - M2 • RADAR:
+- Di HP B, buka tab M2 • RADAR (sub-mode Radar & Bunyiin).
+- Gerakkan HP B mendekat/menjauh; verifikasi zona dan estimasi meter stabil.
+- Uji tombol Bunyiin Tag, lalu pindah ke sub-mode Guardian Status dan matikan
+  sementara Bluetooth/GPS untuk memverifikasi perubahan status.
+
+Langkah 3 - M3 • PETA:
+- Buka tab M3 • PETA dan pastikan myLocation tampil valid.
+- Tekan sinkronisasi manual; pastikan latestTagLocation tersimpan/terbaca di
+  Firestore tanpa error banner serta marker/jarak merender ulang dengan benar.
+
+Langkah 4 - M4 • LOST MODE:
+- Di HP A, aktifkan Tag / Lost Mode (Week4TagService).
+- Cek panel notifikasi di HP A: pastikan notifikasi foreground muncul.
+- Matikan sementara Bluetooth/Internet/GPS di HP A: pastikan notifikasi berubah
+  menjadi peringatan Guardian, lalu nyalakan kembali dan pastikan status pulih.
+- Kunci layar HP A / kembali ke kamera utama eMARK; pastikan HP B masih bisa
+  mendeteksi tag dan kamera utama berjalan normal tanpa regresi.
+
+
+================================================================================
+10. CHECKLIST VERIFIKASI AKHIR, URUTAN GIT, & CONTOH PESAN COMMIT
+================================================================================
+1. git status
+   - Pastikan seluruh file baru di paket yang tepat dan tidak ada artefak lokal.
+2. git diff MainActivity.kt
+   - Pastikan hunk minimal dan tidak menyentuh logika viewfinder, header pill,
+     zoom presets (0.5x, 1x, 2x), maupun aspect ratio (4:3, 16:9, 1:1).
+3. git diff AndroidManifest.xml && git diff --stat
+   - Cek izin BLE, Lokasi, Internet, FOREGROUND_SERVICE*, POST_NOTIFICATIONS.
+4. git add -A && git diff --staged --stat && git diff --staged
+   - Pastikan tidak ada TODO/debug/import mati sebelum commit.
+
+Contoh Pesan Commit:
+feat(experimental): integrate LMC Studio and e-Tag module
+
+- Add ExperimentalFeatureBridge and keep MainActivity changes minimal
+- Add idempotent CameraX bind/unbind controller and session state holder
+- Add e-Tag Week 1-4 modules (BLE, Radar/Guardian, Map, Lost Mode service)
+- Update manifest permissions and service notifications
+================================================================================
