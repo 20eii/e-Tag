@@ -7,6 +7,7 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.ParcelUuid
 
 data class NearbyTag(val address: String, val name: String, val rssi: Int, val lastSeenMs: Long)
@@ -16,10 +17,12 @@ class TagScanner(context: Context, private val onTags: (List<NearbyTag>) -> Unit
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
     private var callback: ScanCallback? = null
     private val found = linkedMapOf<String, NearbyTag>()
-    val isSupported: Boolean get() = adapter?.isLe2MPhySupported != null
+    private val hasBleFeature = context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
+    val isSupported: Boolean get() = hasBleFeature && adapter?.bluetoothLeScanner != null
 
     @Suppress("MissingPermission")
     fun start(): Boolean {
+        if (!isSupported) { onStatus("Perangkat tidak mendukung BLE scanning."); return false }
         val bt = adapter ?: run { onStatus("Bluetooth tidak tersedia."); return false }
         if (!bt.isEnabled) { onStatus("Nyalakan Bluetooth terlebih dahulu."); return false }
         if (callback != null) { onStatus("Pencarian Tag sudah berjalan."); return true }
@@ -56,7 +59,7 @@ class TagScanner(context: Context, private val onTags: (List<NearbyTag>) -> Unit
 
     @Suppress("MissingPermission")
     private fun accept(result: ScanResult) {
-        val address = result.device.address ?: return
+        val address = try { result.device.address } catch (_: SecurityException) { null } ?: return
         val name = try { result.scanRecord?.deviceName ?: "e-Tag" } catch (_: SecurityException) { "e-Tag" }
         found[address] = NearbyTag(address, name, result.rssi, System.currentTimeMillis())
         onTags(found.values.sortedByDescending { it.lastSeenMs })
