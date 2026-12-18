@@ -33,18 +33,28 @@ class Week4TagService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        advertiser = TagAdvertiser(applicationContext) { _, _ -> refreshNotification() }
+        advertiser = TagAdvertiser(applicationContext) { active, message ->
+            getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_RUNNING, active).apply()
+            refreshNotification(message)
+            if (!active) stopSelf()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = notification("Lost Mode aktif • menyiapkan Tag BLE")
         val type = if (Build.VERSION.SDK_INT >= 29) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
-        getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_RUNNING, true).apply()
-        try {
-            advertiser?.start()
+        val started = try {
+            advertiser?.start() == true
         } catch (_: SecurityException) {
             refreshNotification("Izin Bluetooth tidak tersedia. Aktifkan izin lalu mulai ulang Lost Mode.")
+            false
+        }
+        if (!started) {
+            getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_RUNNING, false).apply()
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
         monitorJob?.cancel()
         monitorJob = scope.launch {
