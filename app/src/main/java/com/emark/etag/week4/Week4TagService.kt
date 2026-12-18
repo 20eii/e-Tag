@@ -1,0 +1,123 @@
+package com.emark.etag.week4
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.Intent
+import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.emark.etag.week1.TagAdvertiser
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+class Week4TagService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var advertiser: TagAdvertiser? = null
+    private var monitorJob: kotlinx.coroutines.Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+        advertiser = TagAdvertiser(applicationContext) { _, _ -> refreshNotification() }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val notification = notification("Lost Mode aktif • menyiapkan Tag BLE")
+        val type = if (Build.VERSION.SDK_INT >= 29) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        try {
+            advertiser?.start()
+        } catch (_: SecurityException) {
+            refreshNotification("Izin Bluetooth tidak tersedia. Aktifkan izin lalu mulai ulang Lost Mode.")
+        }
+        monitorJob?.cancel()
+        monitorJob = scope.launch {
+            while (isActive) {
+                refreshNotification()
+                delay(5_000)
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun guardianSummary(): String {
+        val issues = mutableListOf<String>()
+        val bluetoothOn = try {
+            (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.isEnabled == true
+        } catch (_: SecurityException) { false }
+        if (!bluetoothOn) issues += "Bluetooth mati"
+
+        val connected = try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork
+            network != null && cm.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        } catch (_: Exception) { false }
+        if (!connected) issues += "Internet tidak tersedia"
+
+        val gpsOn = try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        } catch (_: Exception) { false }
+        if (!gpsOn) issues += "Lokasi mati"
+
+        val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        if (battery in 0..15) issues += "Baterai rendah ($battery%)"
+        return if (issues.isEmpty()) "Guardian aman • Baterai $battery%" else issues.joinToString(" • ")
+    }
+
+    private fun refreshNotification(overrideText: String? = null) {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.notify(NOTIFICATION_ID, notification(overrideText ?: guardianSummary()))
+    }
+
+    private fun notification(message: String): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("e-Tag • Lost Mode")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java) ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "e-Tag Lost Mode", NotificationManager.IMPORTANCE_LOW))
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        monitorJob?.cancel()
+        advertiser?.stop()
+        advertiser = null
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val CHANNEL_ID = "etag_lost_mode"
+        const val NOTIFICATION_ID = 4107
+        const val ACTION_STOP = "com.emark.etag.action.STOP_LOST_MODE"
+    }
+}
