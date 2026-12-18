@@ -116,7 +116,11 @@ private fun ETagApp() {
     }
     val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         if (grants.values.any { it } || locationRepository.hasLocationPermission()) {
-            captureLocation()
+            locationMessage = "Meminta lokasi perangkat…"
+            locationRepository.requestCurrentLocation { location ->
+                savedLocation = location
+                locationMessage = if (location == null) "Lokasi belum tersedia. Periksa GPS dan coba lagi." else "Lokasi terbaru tersimpan di perangkat."
+            }
         } else locationMessage = "Izin lokasi ditolak. Lokasi tidak diambil."
     }
     fun captureLocation() {
