@@ -39,6 +39,7 @@ class Week4TagService : Service() {
         val notification = notification("Lost Mode aktif • menyiapkan Tag BLE")
         val type = if (Build.VERSION.SDK_INT >= 29) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_RUNNING, true).apply()
         try {
             advertiser?.start()
         } catch (_: SecurityException) {
@@ -106,6 +107,7 @@ class Week4TagService : Service() {
     }
 
     override fun onDestroy() {
+        getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_RUNNING, false).apply()
         monitorJob?.cancel()
         advertiser?.stop()
         advertiser = null
@@ -119,5 +121,10 @@ class Week4TagService : Service() {
         const val CHANNEL_ID = "etag_lost_mode"
         const val NOTIFICATION_ID = 4107
         const val ACTION_STOP = "com.emark.etag.action.STOP_LOST_MODE"
+        const val STATE_PREFS = "etag_lost_mode_state"
+        const val KEY_RUNNING = "running"
+
+        fun isMarkedRunning(context: Context): Boolean =
+            context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_RUNNING, false)
     }
 }
