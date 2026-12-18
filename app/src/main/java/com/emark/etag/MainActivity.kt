@@ -43,6 +43,8 @@ import com.emark.etag.week2.RssiSmoother
 import com.emark.etag.week3.LocalLocationStore
 import com.emark.etag.week3.LocationRepository
 import com.emark.etag.week3.TagLocation
+import com.emark.etag.week3.FirebaseFirestoreLocationDataSource
+import kotlinx.coroutines.launch
 import com.emark.etag.week4.GuardianStatusMonitor
 import com.emark.etag.week4.Week4TagService
 import java.text.DateFormat
@@ -80,6 +82,9 @@ private fun ETagApp() {
     val smoother = remember { RssiSmoother() }
     var smoothedRssi by remember { mutableIntStateOf(0) }
     val locationRepository = remember { LocationRepository(context.applicationContext, LocalLocationStore(context.applicationContext)) }
+    val firebaseLocationSource = remember { FirebaseFirestoreLocationDataSource() }
+    val coroutineScope = rememberCoroutineScope()
+    var cloudStatus by remember { mutableStateOf("Sinkronisasi cloud belum dimulai.") }
     var savedLocation by remember { mutableStateOf(locationRepository.cached()) }
     var locationMessage by remember { mutableStateOf("Lokasi belum diambil.") }
     val guardianMonitor = remember { GuardianStatusMonitor(context.applicationContext) }
@@ -119,7 +124,18 @@ private fun ETagApp() {
             locationMessage = "Meminta lokasi perangkat…"
             locationRepository.requestCurrentLocation { location ->
                 savedLocation = location
-                locationMessage = if (location == null) "Lokasi belum tersedia. Periksa GPS dan coba lagi." else "Lokasi terbaru tersimpan di perangkat."
+                locationMessage = if (location == null) "Lokasi belum tersedia. Periksa GPS dan coba lagi." else "Lokasi tersimpan di perangkat."
+                if (location != null) {
+                    coroutineScope.launch {
+                        cloudStatus = "Mengirim lokasi ke Firebase…"
+                        cloudStatus = runCatching {
+                            firebaseLocationSource.publish(location)
+                            "Lokasi berhasil disinkronkan ke cloud pribadi."
+                        }.getOrElse { error ->
+                            "Cloud belum tersinkron: " + (error.localizedMessage ?: "periksa Firebase Auth/Firestore")
+                        }
+                    }
+                }
             }
         } else locationMessage = "Izin lokasi ditolak. Lokasi tidak diambil."
     }
@@ -128,7 +144,18 @@ private fun ETagApp() {
             locationMessage = "Meminta lokasi perangkat…"
             locationRepository.requestCurrentLocation { location ->
                 savedLocation = location
-                locationMessage = if (location == null) "Lokasi belum tersedia. Periksa GPS dan coba lagi." else "Lokasi terbaru tersimpan di perangkat."
+                locationMessage = if (location == null) "Lokasi belum tersedia. Periksa GPS dan coba lagi." else "Lokasi tersimpan di perangkat."
+                if (location != null) {
+                    coroutineScope.launch {
+                        cloudStatus = "Mengirim lokasi ke Firebase…"
+                        cloudStatus = runCatching {
+                            firebaseLocationSource.publish(location)
+                            "Lokasi berhasil disinkronkan ke cloud pribadi."
+                        }.getOrElse { error ->
+                            "Cloud belum tersinkron: " + (error.localizedMessage ?: "periksa Firebase Auth/Firestore")
+                        }
+                    }
+                }
             }
         } else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
@@ -278,7 +305,8 @@ private fun ETagApp() {
                                 Text("Belum ada koordinat. Tekan Ambil Lokasi.", color = Muted)
                             }
                         }
-                        ModuleCard("FIREBASE", "Sinkronisasi real-time dan berbagi lokasi cloud belum aktif. Konfigurasi Firebase dipasang setelah google-services.json diberikan.")
+                        ModuleCard("FIREBASE • CLOUD BACKUP", "Lokasi disimpan lokal terlebih dahulu, lalu dicadangkan ke Firestore menggunakan akun anonim per instalasi.")
+                        Text(cloudStatus, color = Muted, fontSize = 12.sp)
                     }
                     else -> {
                         ModuleCard("M4 • GUARDIAN & LOST MODE", "Guardian memantau Bluetooth, internet tervalidasi, layanan lokasi, dan baterai.")
