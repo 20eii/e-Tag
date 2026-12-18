@@ -44,7 +44,17 @@ class Week4TagService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = notification("Lost Mode aktif • menyiapkan Tag BLE")
         val type = if (Build.VERSION.SDK_INT >= 29) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        } catch (_: SecurityException) {
+            markStopped("Izin foreground service tidak tersedia. Periksa izin Bluetooth/perangkat.")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        } catch (_: IllegalStateException) {
+            markStopped("Sistem menolak menjalankan Lost Mode di latar depan.")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val started = try {
             advertiser?.start() == true
         } catch (_: SecurityException) {
@@ -52,7 +62,7 @@ class Week4TagService : Service() {
             false
         }
         if (!started) {
-            getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_RUNNING, false).apply()
+            markStopped("Lost Mode gagal dimulai. Periksa Bluetooth dan izin aplikasi.")
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -65,7 +75,7 @@ class Week4TagService : Service() {
                     false
                 }
                 if (!bluetoothEnabled) {
-                    refreshNotification("Bluetooth mati • Lost Mode dihentikan")
+                    refreshNotification("Bluetooth mati/izin dicabut • Lost Mode dihentikan")
                     stopSelf()
                     break
                 }
@@ -132,6 +142,12 @@ class Week4TagService : Service() {
                 manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "e-Tag Lost Mode", NotificationManager.IMPORTANCE_LOW))
             }
         }
+    }
+
+    private fun markStopped(message: String) {
+        getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_RUNNING, false).apply()
+        refreshNotification(message)
     }
 
     override fun onDestroy() {
