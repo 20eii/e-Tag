@@ -1,25 +1,25 @@
 package com.emark.etag.week3
 
+import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
-import com.google.firebase.firestore.FieldValue
 import kotlinx.coroutines.suspendCancellableCoroutine
-import com.google.android.gms.tasks.Task
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Firestore adapter for a private per-installation location document.
+ * Private per-installation cloud backup.
  *
- * Anonymous Firebase Auth is used so Firestore rules can bind every document to its owner.
- * A different installation cannot read this document until an explicit pairing/sharing flow
- * is designed and enabled.
+ * Anonymous Auth gives each installation its own UID. It intentionally does not expose
+ * another installation's location; cross-device pairing needs a separate authenticated
+ * sharing design and matching Firestore rules.
  */
 interface FirestoreLocationDataSource {
-    suspend fun publish(deviceId: String, location: TagLocation)
-    suspend fun observe(deviceId: String, onLocation: (TagLocation) -> Unit): ListenerRegistration
+    suspend fun publish(location: TagLocation)
+    suspend fun observe(onLocation: (TagLocation) -> Unit): ListenerRegistration
 }
 
 class FirebaseFirestoreLocationDataSource(
@@ -28,17 +28,13 @@ class FirebaseFirestoreLocationDataSource(
 ) : FirestoreLocationDataSource {
 
     private suspend fun ensureSignedIn(): String {
-        val current = auth.currentUser
-        if (current != null) return current.uid
+        auth.currentUser?.let { return it.uid }
         val result = auth.signInAnonymously().awaitResult()
         return result.user?.uid ?: error("Firebase Anonymous Auth tidak mengembalikan UID.")
     }
 
-    override suspend fun publish(deviceId: String, location: TagLocation) {
+    override suspend fun publish(location: TagLocation) {
         val uid = ensureSignedIn()
-        require(deviceId == uid) {
-            "deviceId harus sama dengan UID Firebase agar aturan keamanan pemilik tetap berlaku."
-        }
         val data = mapOf(
             "ownerUid" to uid,
             "latitude" to location.latitude,
@@ -53,14 +49,8 @@ class FirebaseFirestoreLocationDataSource(
             .awaitResult()
     }
 
-    override suspend fun observe(
-        deviceId: String,
-        onLocation: (TagLocation) -> Unit
-    ): ListenerRegistration {
+    override suspend fun observe(onLocation: (TagLocation) -> Unit): ListenerRegistration {
         val uid = ensureSignedIn()
-        require(deviceId == uid) {
-            "deviceId harus sama dengan UID Firebase untuk membaca lokasi milik perangkat ini."
-        }
         return firestore.collection("device_locations")
             .document(uid)
             .addSnapshotListener { snapshot, error ->
@@ -89,7 +79,3 @@ private suspend fun <T> Task<T>.awaitResult(): T =
             }
         }
     }
-
-class FirebaseNotConfiguredException : IllegalStateException(
-    "Firebase belum dikonfigurasi. Lokasi tetap disimpan secara lokal."
-)
