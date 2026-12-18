@@ -69,8 +69,9 @@ private fun ETagApp() {
     var status by remember { mutableStateOf("Siap. Pilih mode Tag atau pencarian.") }
     var nearby by remember { mutableStateOf<List<NearbyTag>>(emptyList()) }
     val smoother = remember { RssiSmoother() }
+    var smoothedRssi by remember { mutableIntStateOf(0) }
     val activeTag = nearby.firstOrNull()
-    val radar = RadarDistanceMapper.map(activeTag?.let { smoother.update(it.rssi) } ?: 0)
+    val radar = RadarDistanceMapper.map(smoothedRssi)
 
     val advertiser = remember {
         TagAdvertiser(context.applicationContext) { active, message ->
@@ -80,7 +81,10 @@ private fun ETagApp() {
     }
     val scanner = remember {
         TagScanner(context.applicationContext,
-            onTags = { nearby = it },
+            onTags = { tags ->
+                nearby = tags
+                smoothedRssi = tags.firstOrNull()?.let { smoother.update(it.rssi) } ?: 0
+            },
             onStatus = { status = it })
     }
 
