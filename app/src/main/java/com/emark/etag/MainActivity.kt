@@ -74,7 +74,7 @@ private fun ETagApp() {
     var selected by remember { mutableIntStateOf(0) }
     var tagActive by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
-    var lostMode by remember { mutableStateOf(false) }
+    var lostMode by remember { mutableStateOf(Week4TagService.isMarkedRunning(context)) }
     var status by remember { mutableStateOf("Siap. Pilih mode Tag atau pencarian.") }
     var nearby by remember { mutableStateOf<List<NearbyTag>>(emptyList()) }
     val smoother = remember { RssiSmoother() }
@@ -183,8 +183,17 @@ private fun ETagApp() {
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences(Week4TagService.STATE_PREFS, Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == Week4TagService.KEY_RUNNING) {
+                lostMode = Week4TagService.isMarkedRunning(context)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        lostMode = Week4TagService.isMarkedRunning(context)
         onDispose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
             advertiser.stop()
             scanner.stop()
         }
