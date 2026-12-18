@@ -156,6 +156,7 @@ class Week4TagService : Service() {
         advertiser?.stop()
         advertiser = null
         scope.cancel()
+        getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
         super.onDestroy()
     }
 
