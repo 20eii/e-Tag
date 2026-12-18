@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,7 +40,13 @@ import com.emark.etag.week1.TagAdvertiser
 import com.emark.etag.week1.TagScanner
 import com.emark.etag.week2.RadarDistanceMapper
 import com.emark.etag.week2.RssiSmoother
+import com.emark.etag.week3.LocalLocationStore
+import com.emark.etag.week3.LocationRepository
+import com.emark.etag.week3.TagLocation
+import com.emark.etag.week4.GuardianStatusMonitor
 import com.emark.etag.week4.Week4TagService
+import java.text.DateFormat
+import java.util.Date
 
 private val Ink = Color(0xFF080D18)
 private val Panel = Color(0xFF111A2A)
@@ -70,6 +79,11 @@ private fun ETagApp() {
     var nearby by remember { mutableStateOf<List<NearbyTag>>(emptyList()) }
     val smoother = remember { RssiSmoother() }
     var smoothedRssi by remember { mutableIntStateOf(0) }
+    val locationRepository = remember { LocationRepository(context.applicationContext, LocalLocationStore(context.applicationContext)) }
+    var savedLocation by remember { mutableStateOf(locationRepository.cached()) }
+    var locationMessage by remember { mutableStateOf("Lokasi belum diambil.") }
+    val guardianMonitor = remember { GuardianStatusMonitor(context.applicationContext) }
+    var guardianStatus by remember { mutableStateOf(guardianMonitor.snapshot()) }
     val activeTag = nearby.firstOrNull()
     val radar = RadarDistanceMapper.map(smoothedRssi)
 
@@ -99,6 +113,18 @@ private fun ETagApp() {
             }
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }.toTypedArray()
+    }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (grants.values.any { it } || locationRepository.hasLocationPermission()) {
+            savedLocation = locationRepository.captureLastKnown() ?: locationRepository.cached()
+            locationMessage = if (savedLocation == null) "Izin aktif, tetapi lokasi terakhir belum tersedia. Aktifkan GPS lalu coba lagi." else "Lokasi tersimpan di perangkat."
+        } else locationMessage = "Izin lokasi ditolak. Lokasi tidak diambil."
+    }
+    fun captureLocation() {
+        if (locationRepository.hasLocationPermission()) {
+            savedLocation = locationRepository.captureLastKnown() ?: locationRepository.cached()
+            locationMessage = if (savedLocation == null) "Belum ada lokasi terakhir. Aktifkan GPS lalu coba lagi." else "Lokasi tersimpan di perangkat."
+        } else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
     var pendingAction by remember { mutableStateOf<String?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -215,9 +241,40 @@ private fun ETagApp() {
                         Text("Sinyal: ${radar.rssiDbm} dBm", color = Color.White, fontSize = 18.sp)
                         Text("Tag terpantau: ${activeTag?.name ?: "—"}", color = Muted)
                     }
-                    2 -> ModuleCard("M3 • PETA FIREBASE", "Modul peta dan sinkronisasi lokasi real-time membutuhkan konfigurasi Firebase project (google-services.json), izin lokasi, dan persetujuan berbagi lokasi. Belum tersambung sampai konfigurasi proyek tersedia.")
+                    2 -> {
+                        ModuleCard("M3 • PETA LOKASI", "Ambil koordinat perangkat dan simpan lokal agar tetap tersedia tanpa Firebase. Peta memerlukan internet untuk memuat ubin.")
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = { captureLocation() }, modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Ink)) {
+                            Text("AMBIL / PERBARUI LOKASI", fontWeight = FontWeight.Bold)
+                        }
+                        Text(locationMessage, color = Muted, fontSize = 12.sp)
+                        savedLocation?.let { loc ->
+                            Surface(color = Panel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text("LOKASI TERSIMPAN • OFFLINE", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text("%.6f, %.6f".format(loc.latitude, loc.longitude), color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text("Akurasi: ${loc.accuracyMeters?.let { "%.0f m".format(it) } ?: "—"} • ${DateFormat.getDateTimeInstance().format(Date(loc.capturedAtMillis))}", color = Muted, fontSize = 11.sp)
+                                }
+                            }
+                            LocationMap(loc)
+                        } ?: Surface(color = Panel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                            Box(Modifier.fillMaxWidth().height(210.dp), contentAlignment = Alignment.Center) {
+                                Text("Belum ada koordinat. Tekan Ambil Lokasi.", color = Muted)
+                            }
+                        }
+                        ModuleCard("FIREBASE", "Sinkronisasi real-time dan berbagi lokasi cloud belum aktif. Konfigurasi Firebase dipasang setelah google-services.json diberikan.")
+                    }
                     else -> {
-                        ModuleCard("M4 • GUARDIAN & LOST MODE", "Lost Mode menjaga iklan BLE tetap aktif melalui foreground service dan memperbarui notifikasi status Bluetooth, internet, GPS, serta baterai secara berkala.")
+                        ModuleCard("M4 • GUARDIAN & LOST MODE", "Guardian memantau Bluetooth, internet tervalidasi, layanan lokasi, dan baterai.")
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = { guardianStatus = guardianMonitor.snapshot() }, modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Ink)) {
+                            Text("PERBARUI STATUS GUARDIAN", fontWeight = FontWeight.Bold)
+                        }
+                        StatusCard(if (guardianStatus.isHealthy) "Semua indikator Guardian normal." else guardianStatus.warnings.joinToString(" • "), guardianStatus.isHealthy)
+                        Text("Bluetooth: ${if (guardianStatus.bluetoothEnabled) "Aktif" else "Mati"} • Internet: ${if (guardianStatus.internetAvailable) "Tersedia" else "Tidak ada"}", color = Muted, fontSize = 12.sp)
+                        Text("Lokasi: ${if (guardianStatus.locationEnabled) "Aktif" else "Mati"} • Baterai: ${if (guardianStatus.batteryPercent >= 0) "${guardianStatus.batteryPercent}%" else "—"}", color = Muted, fontSize = 12.sp)
                         Spacer(Modifier.height(14.dp))
                         StatusCard(if (lostMode) "Lost Mode sedang berjalan di latar depan." else "Lost Mode belum aktif.", lostMode)
                         Spacer(Modifier.height(10.dp))
@@ -236,6 +293,27 @@ private fun ETagApp() {
             }
         }
     }
+}
+
+@Composable
+private fun LocationMap(location: TagLocation) {
+    val lat = location.latitude
+    val lon = location.longitude
+    AndroidView(modifier = Modifier.fillMaxWidth().height(250.dp), factory = { ctx ->
+        WebView(ctx).apply {
+            webViewClient = WebViewClient()
+            settings.javaScriptEnabled = true
+            setBackgroundColor(android.graphics.Color.rgb(17, 26, 42))
+            val html = "<html><head><meta name='viewport' content='width=device-width, initial-scale=1.0'/>" +
+                "<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'/>" +
+                "<style>html,body,#map{height:100%;margin:0}</style>" +
+                "<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script></head>" +
+                "<body><div id='map'></div><script>const map=L.map('map').setView([$lat,$lon],16);" +
+                "L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);" +
+                "L.marker([$lat,$lon]).addTo(map).bindPopup('Lokasi tersimpan').openPopup();</script></body></html>"
+            loadDataWithBaseURL("https://unpkg.com/", html, "text/html", "UTF-8", null)
+        }
+    })
 }
 
 @Composable
