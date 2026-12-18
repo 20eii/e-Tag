@@ -1,0 +1,28 @@
+{
+  "project_info": {
+    "project_number": "569911002395",
+    "project_id": "com-emark-etag",
+    "storage_bucket": "com-emark-etag.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:569911002395:android:34f86a1f492a74f22dbfbe",
+        "android_client_info": {
+          "package_name": "com.emark.etag"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSyA41Uw0wfdPC56KHuOok7VlGuJJb-4Xc7-U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
