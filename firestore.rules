@@ -1,0 +1,21 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /device_locations/{userId} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.ownerUid == userId
+        && request.resource.data.latitude is number
+        && request.resource.data.latitude >= -90
+        && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number
+        && request.resource.data.longitude >= -180
+        && request.resource.data.longitude <= 180
+        && request.resource.data.capturedAtMillis is int
+        && (
+          request.resource.data.accuracyMeters == null
+          || request.resource.data.accuracyMeters is number
+        );
+    }
+  }
+}
