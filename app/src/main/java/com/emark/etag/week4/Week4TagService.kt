@@ -1,5 +1,6 @@
 package com.emark.etag.week4
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -124,7 +125,18 @@ class Week4TagService : Service() {
         const val STATE_PREFS = "etag_lost_mode_state"
         const val KEY_RUNNING = "running"
 
-        fun isMarkedRunning(context: Context): Boolean =
-            context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_RUNNING, false)
+        fun isMarkedRunning(context: Context): Boolean {
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val actuallyRunning = try {
+                manager?.getRunningServices(Int.MAX_VALUE)?.any {
+                    it.service.className == Week4TagService::class.java.name
+                } == true
+            } catch (_: Exception) {
+                false
+            }
+            context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_RUNNING, actuallyRunning).apply()
+            return actuallyRunning
+        }
     }
 }
