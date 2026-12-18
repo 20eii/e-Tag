@@ -120,7 +120,7 @@ private fun ETagApp() {
         }.toTypedArray()
     }
     val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        if (grants.values.any { it } || locationRepository.hasLocationPermission()) {
+        if (locationRepository.hasLocationPermission()) {
             locationMessage = "Meminta lokasi perangkat…"
             locationRepository.requestCurrentLocation { location ->
                 savedLocation = location
