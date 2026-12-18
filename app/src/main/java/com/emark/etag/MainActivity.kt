@@ -37,6 +37,7 @@ import com.emark.etag.week1.TagAdvertiser
 import com.emark.etag.week1.TagScanner
 import com.emark.etag.week2.RadarDistanceMapper
 import com.emark.etag.week2.RssiSmoother
+import com.emark.etag.week4.Week4TagService
 
 private val Ink = Color(0xFF080D18)
 private val Panel = Color(0xFF111A2A)
@@ -64,6 +65,7 @@ private fun ETagApp() {
     var selected by remember { mutableIntStateOf(0) }
     var tagActive by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
+    var lostMode by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Siap. Pilih mode Tag atau pencarian.") }
     var nearby by remember { mutableStateOf<List<NearbyTag>>(emptyList()) }
     val smoother = remember { RssiSmoother() }
@@ -110,6 +112,13 @@ private fun ETagApp() {
             when (action) {
                 "advertise" -> advertiser.start()
                 "scan" -> scanning = scanner.start()
+                "lost" -> {
+                    try {
+                        val intent = android.content.Intent(context, Week4TagService::class.java)
+                        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+                        lostMode = true
+                    } catch (_: Exception) { status = "Lost Mode gagal dimulai. Periksa izin perangkat." }
+                }
             }
         }
     }
@@ -122,6 +131,13 @@ private fun ETagApp() {
             when (action) {
                 "advertise" -> advertiser.start()
                 "scan" -> scanning = scanner.start()
+                "lost" -> {
+                    try {
+                        val intent = android.content.Intent(context, Week4TagService::class.java)
+                        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+                        lostMode = true
+                    } catch (_: Exception) { status = "Lost Mode gagal dimulai. Periksa izin perangkat." }
+                }
             }
         } else {
             pendingAction = action
@@ -194,7 +210,22 @@ private fun ETagApp() {
                         Text("Tag terpantau: ${activeTag?.name ?: "—"}", color = Muted)
                     }
                     2 -> ModuleCard("M3 • PETA FIREBASE", "Modul peta dan sinkronisasi lokasi real-time membutuhkan konfigurasi Firebase project (google-services.json), izin lokasi, dan persetujuan berbagi lokasi. Belum tersambung sampai konfigurasi proyek tersedia.")
-                    else -> ModuleCard("M4 • GUARDIAN & LOST MODE", "Pemantauan Bluetooth, internet, GPS, baterai, dan layanan foreground akan ditampilkan di modul Guardian. Lost Mode perlu izin notifikasi dan izin foreground service.")
+                    else -> {
+                        ModuleCard("M4 • GUARDIAN & LOST MODE", "Lost Mode menjaga iklan BLE tetap aktif melalui foreground service dan memperbarui notifikasi status Bluetooth, internet, GPS, serta baterai secara berkala.")
+                        Spacer(Modifier.height(14.dp))
+                        StatusCard(if (lostMode) "Lost Mode sedang berjalan di latar depan." else "Lost Mode belum aktif.", lostMode)
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                if (lostMode) {
+                                    context.stopService(android.content.Intent(context, Week4TagService::class.java))
+                                    lostMode = false
+                                } else requestThen("lost")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (lostMode) Color(0xFFB94747) else Cyan, contentColor = if (lostMode) Color.White else Ink)
+                        ) { Text(if (lostMode) "MATIKAN LOST MODE" else "AKTIFKAN LOST MODE", fontWeight = FontWeight.Bold) }
+                    }
                 }
             }
         }
