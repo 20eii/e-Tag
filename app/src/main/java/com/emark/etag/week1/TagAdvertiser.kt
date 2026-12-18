@@ -13,7 +13,7 @@ class TagAdvertiser(context: Context, private val onStatus: (Boolean, String) ->
     private val adapter: BluetoothAdapter? =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
     private var callback: AdvertiseCallback? = null
-    val isSupported: Boolean get() = adapter?.isMultipleAdvertisementSupported == true
+    val isSupported: Boolean get() = adapter?.bluetoothLeAdvertiser != null
 
     @Suppress("MissingPermission")
     fun start(): Boolean {
