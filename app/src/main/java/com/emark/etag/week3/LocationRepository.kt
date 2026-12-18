@@ -54,15 +54,20 @@ class LocationRepository(private val context: Context, private val store: LocalL
             finish(location.toTagLocation().also(store::save))
         }
         handler.postAtTime({ finish(null) }, listener, android.os.SystemClock.uptimeMillis() + 12_000L)
-        try {
-            providers.forEach { provider ->
+        var registeredProviders = 0
+        providers.forEach { provider ->
+            try {
                 manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
+                registeredProviders++
+            } catch (_: IllegalArgumentException) {
+                // A provider can become unavailable between the enabled check and registration.
+                // Keep trying the remaining providers instead of aborting the whole request.
+            } catch (_: SecurityException) {
+                // Permission may have been revoked while this request was being started.
+                // A previously registered provider may still deliver a result.
             }
-        } catch (_: SecurityException) {
-            finish(null)
-        } catch (_: IllegalArgumentException) {
-            finish(null)
         }
+        if (registeredProviders == 0) finish(null)
     }
 
     fun cached(): TagLocation? = store.read()
