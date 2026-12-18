@@ -4,7 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 
 class LocationRepository(private val context: Context, private val store: LocalLocationStore) {
@@ -20,8 +23,50 @@ class LocationRepository(private val context: Context, private val store: LocalL
             .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
             .sortedByDescending { it.time }
         val location = candidates.firstOrNull() ?: return store.read()
-        return TagLocation(location.latitude, location.longitude, location.accuracy, location.time).also(store::save)
+        return location.toTagLocation().also(store::save)
+    }
+
+    @Suppress("MissingPermission")
+    fun requestCurrentLocation(onResult: (TagLocation?) -> Unit) {
+        if (!hasLocationPermission()) {
+            onResult(null)
+            return
+        }
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .filter { provider -> runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false) }
+        if (providers.isEmpty()) {
+            onResult(store.read())
+            return
+        }
+
+        val handler = Handler(Looper.getMainLooper())
+        var completed = false
+        lateinit var listener: LocationListener
+        fun finish(location: TagLocation?) {
+            if (completed) return
+            completed = true
+            handler.removeCallbacksAndMessages(listener)
+            runCatching { manager.removeUpdates(listener) }
+            onResult(location ?: store.read())
+        }
+        listener = LocationListener { location ->
+            finish(location.toTagLocation().also(store::save))
+        }
+        handler.postAtTime({ finish(null) }, listener, android.os.SystemClock.uptimeMillis() + 12_000L)
+        try {
+            providers.forEach { provider ->
+                manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
+            }
+        } catch (_: SecurityException) {
+            finish(null)
+        } catch (_: IllegalArgumentException) {
+            finish(null)
+        }
     }
 
     fun cached(): TagLocation? = store.read()
+
+    private fun Location.toTagLocation() =
+        TagLocation(latitude, longitude, if (hasAccuracy()) accuracy else null, time)
 }
