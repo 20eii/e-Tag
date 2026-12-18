@@ -116,14 +116,16 @@ private fun ETagApp() {
     }
     val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         if (grants.values.any { it } || locationRepository.hasLocationPermission()) {
-            savedLocation = locationRepository.captureLastKnown() ?: locationRepository.cached()
-            locationMessage = if (savedLocation == null) "Izin aktif, tetapi lokasi terakhir belum tersedia. Aktifkan GPS lalu coba lagi." else "Lokasi tersimpan di perangkat."
+            captureLocation()
         } else locationMessage = "Izin lokasi ditolak. Lokasi tidak diambil."
     }
     fun captureLocation() {
         if (locationRepository.hasLocationPermission()) {
-            savedLocation = locationRepository.captureLastKnown() ?: locationRepository.cached()
-            locationMessage = if (savedLocation == null) "Belum ada lokasi terakhir. Aktifkan GPS lalu coba lagi." else "Lokasi tersimpan di perangkat."
+            locationMessage = "Meminta lokasi perangkat…"
+            locationRepository.requestCurrentLocation { location ->
+                savedLocation = location
+                locationMessage = if (location == null) "Lokasi belum tersedia. Periksa GPS dan coba lagi." else "Lokasi terbaru tersimpan di perangkat."
+            }
         } else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
     var pendingAction by remember { mutableStateOf<String?>(null) }
