@@ -59,6 +59,16 @@ class Week4TagService : Service() {
         monitorJob?.cancel()
         monitorJob = scope.launch {
             while (isActive) {
+                val bluetoothEnabled = try {
+                    (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.isEnabled == true
+                } catch (_: SecurityException) {
+                    false
+                }
+                if (!bluetoothEnabled) {
+                    refreshNotification("Bluetooth mati • Lost Mode dihentikan")
+                    stopSelf()
+                    break
+                }
                 refreshNotification()
                 delay(5_000)
             }
@@ -76,7 +86,10 @@ class Week4TagService : Service() {
         val connected = try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val network = cm.activeNetwork
-            network != null && cm.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            network != null && cm.getNetworkCapabilities(network)?.let {
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } == true
         } catch (_: Exception) { false }
         if (!connected) issues += "Internet tidak tersedia"
 
@@ -87,7 +100,11 @@ class Week4TagService : Service() {
         if (!gpsOn) issues += "Lokasi mati"
 
         val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            ?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            ?.let {
+                val level = it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = it.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                if (level >= 0 && scale > 0) (level * 100) / scale else -1
+            } ?: -1
         if (battery in 0..15) issues += "Baterai rendah ($battery%)"
         return if (issues.isEmpty()) "Guardian aman • Baterai $battery%" else issues.joinToString(" • ")
     }
