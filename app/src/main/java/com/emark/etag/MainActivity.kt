@@ -118,6 +118,7 @@ private fun ETagApp() {
                 "scan" -> scanning = scanner.start()
                 "lost" -> {
                     try {
+                        advertiser.stop()
                         val intent = android.content.Intent(context, Week4TagService::class.java)
                         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
                         lostMode = true
@@ -137,6 +138,7 @@ private fun ETagApp() {
                 "scan" -> scanning = scanner.start()
                 "lost" -> {
                     try {
+                        advertiser.stop()
                         val intent = android.content.Intent(context, Week4TagService::class.java)
                         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
                         lostMode = true
