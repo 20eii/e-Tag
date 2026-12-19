@@ -121,6 +121,7 @@ fun CctvCameraScreen() {
     var videoSeeking by remember { mutableStateOf(false) }
     var monitoring by remember { mutableStateOf(false) }
     var monitoringStatus by remember { mutableStateOf("Pemantauan latar belakang belum aktif.") }
+    var previewProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     val activeRecording by rememberUpdatedState(recording)
 
     val exportVideoLauncher = rememberLauncherForActivityResult(
@@ -264,6 +265,10 @@ fun CctvCameraScreen() {
 
     fun startCctvMonitoring() {
         try {
+            // Release UI-owned CameraX use cases before the service binds its lifecycle.
+            previewProvider?.unbindAll()
+            previewProvider = null
+            videoCapture = null
             previewRequested = false
             val intent = Intent(context, CctvCameraService::class.java)
             ContextCompat.startForegroundService(context, intent)
@@ -326,6 +331,7 @@ fun CctvCameraScreen() {
                                 video
                             )
                             boundProvider = provider
+                            previewProvider = provider
                             boundPreview = preview
                             boundVideoCapture = video
                             videoCapture = video
@@ -355,6 +361,7 @@ fun CctvCameraScreen() {
             if (provider != null) {
                 if (preview != null) provider.unbind(preview)
                 if (video != null) provider.unbind(video)
+                if (previewProvider === provider) previewProvider = null
             }
         }
     }
