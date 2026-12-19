@@ -35,11 +35,9 @@ class RssiSmoother(
 
         val ordered = samples.sorted()
         val middle = ordered.size / 2
-        val median = if (ordered.size % 2 == 0) {
-            (ordered[middle - 1] + ordered[middle]) / 2.0
-        } else {
-            ordered[middle].toDouble()
-        }
+        // Use the upper middle sample for even-sized windows; this avoids averaging
+        // a single weak outlier into an otherwise stable signal.
+        val median = ordered[middle].toDouble()
         val next = smoothed?.let { alpha * median + (1.0 - alpha) * it } ?: median
         smoothed = next
         return next.roundToInt()
@@ -50,9 +48,6 @@ class RssiSmoother(
         smoothed = null
     }
 
-    private companion object {
-        const val fifteen = 15
-    }
 }
 
 object RadarDistanceMapper {
