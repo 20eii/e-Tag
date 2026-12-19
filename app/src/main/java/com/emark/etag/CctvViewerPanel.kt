@@ -1,13 +1,16 @@
 package com.emark.etag
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
@@ -15,7 +18,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,12 +26,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.emark.etag.cctv.CctvCallController
 import com.emark.etag.cctv.CctvSignalingRepository
+import com.emark.etag.cctv.PairingRepository
+import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.launch
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
@@ -40,33 +44,143 @@ private val ViewerPanelMuted = Color(0xFF91A0B8)
 
 /** Viewer-side remote CCTV flow. It never requests camera or microphone permission. */
 @Composable
-fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCamera>) {
+fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var renderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+    val connectivity = remember(context) {
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
     val signaling = remember { CctvSignalingRepository() }
+    var renderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
     var requestId by remember { mutableStateOf<String?>(null) }
-    var requestListener by remember { mutableStateOf<com.google.firebase.firestore.ListenerRegistration?>(null) }
+    var requestListener by remember { mutableStateOf<ListenerRegistration?>(null) }
     var call by remember { mutableStateOf<CctvCallController?>(null) }
     var remoteTrack by remember { mutableStateOf<VideoTrack?>(null) }
     var status by remember { mutableStateOf("Pilih HP kamera tertaut, lalu tekan Lihat CCTV.") }
     var busy by remember { mutableStateOf(false) }
+    var selectedOwnerUid by remember { mutableStateOf<String?>(null) }
+    var retryArmed by remember { mutableStateOf(false) }
+
     val latestCall by rememberUpdatedState(call)
     val latestRequestListener by rememberUpdatedState(requestListener)
+    val latestRetry by rememberUpdatedState<(() -> Unit)?>(if (retryArmed) {
+        { selectedOwnerUid?.let { owner -> startRequest(owner) } }
+    } else null)
 
-    fun stopViewer() {
+    fun clearCurrentAttempt(closeRemote: Boolean) {
         requestListener?.remove()
         requestListener = null
-        call?.close(closeRemoteSession = true)
+        call?.close(closeRemoteSession = closeRemote)
         call = null
         remoteTrack = null
         requestId = null
         busy = false
+    }
+
+    fun startRequest(ownerUid: String) {
+        if (busy || call != null || requestId != null) return
+        selectedOwnerUid = ownerUid
+        busy = true
+        status = "Mengirim permintaan ke HP kamera…"
+        scope.launch {
+            runCatching { signaling.requestCamera(ownerUid) }
+                .onSuccess { id ->
+                    requestId = id
+                    requestListener = signaling.observeViewerRequest(id) { request ->
+                        if (request == null) {
+                            requestListener?.remove()
+                            requestListener = null
+                            requestId = null
+                            busy = false
+                            if (retryArmed) status = "Permintaan berakhir. Menunggu jaringan untuk mencoba ulang…"
+                            else status = "Permintaan CCTV tidak ditemukan atau sudah berakhir."
+                            return@observeViewerRequest
+                        }
+                        when (request.status) {
+                            "pending" -> status = "Menunggu HP kamera menerima permintaan…"
+                            "accepted" -> {
+                                val sessionId = request.sessionId
+                                if (sessionId != null && call == null) {
+                                    val controller = CctvCallController(
+                                        context = context,
+                                        repository = signaling,
+                                        scope = scope,
+                                        onStatus = { status = it },
+                                        onRemoteVideoTrack = { remoteTrack = it },
+                                        onError = { error ->
+                                            requestListener?.remove()
+                                            requestListener = null
+                                            call = null
+                                            remoteTrack = null
+                                            requestId = null
+                                            busy = false
+                                            status = "CCTV terputus: $error. Menunggu jaringan pulih untuk menyambungkan ulang…"
+                                        },
+                                        onSessionEnded = {
+                                            requestListener?.remove()
+                                            requestListener = null
+                                            call = null
+                                            remoteTrack = null
+                                            requestId = null
+                                            busy = false
+                                            status = "Sesi CCTV berakhir. Menunggu jaringan untuk menyambungkan ulang…"
+                                        }
+                                    )
+                                    call = controller
+                                    controller.joinAsViewer(sessionId)
+                                    status = "Permintaan diterima. Menghubungkan video…"
+                                }
+                            }
+                            "declined", "expired", "cancelled" -> {
+                                requestListener?.remove()
+                                requestListener = null
+                                requestId = null
+                                busy = false
+                                status = "Permintaan CCTV ditolak atau kedaluwarsa."
+                                retryArmed = false
+                            }
+                        }
+                    }
+                    status = "Permintaan terkirim. Menunggu respons…"
+                }
+                .onFailure {
+                    busy = false
+                    status = "Gagal meminta CCTV: ${it.localizedMessage ?: "Firebase error"}. Menunggu jaringan pulih untuk mencoba ulang…"
+                }
+        }
+    }
+
+    fun stopViewer() {
+        retryArmed = false
+        selectedOwnerUid = null
+        clearCurrentAttempt(closeRemote = true)
         status = "Koneksi CCTV ditutup."
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(connectivity) {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scope.launch {
+                    val retry = latestRetry
+                    if (retry != null) {
+                        status = "Internet tersedia. Menyambungkan ulang CCTV…"
+                        retry.invoke()
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                scope.launch {
+                    if (retryArmed) status = "Internet terputus. CCTV akan dicoba sambungkan ulang saat jaringan pulih…"
+                }
+            }
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        connectivity.registerNetworkCallback(request, callback)
         onDispose {
+            runCatching { connectivity.unregisterNetworkCallback(callback) }
             latestRequestListener?.remove()
             latestCall?.close(closeRemoteSession = true)
         }
@@ -77,83 +191,19 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
         color = ViewerPanelBg,
         shape = RoundedCornerShape(16.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text("REMOTE CCTV • VIEWER", color = ViewerPanelAccent, fontSize = 12.sp)
             cameras.forEach { camera ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("HP kamera: ${camera.ownerUid.take(12)}…", color = Color.White, fontSize = 12.sp)
                         Text("Perangkat tertaut", color = ViewerPanelMuted, fontSize = 11.sp)
                     }
                     Button(
-                        enabled = !busy && call == null,
+                        enabled = !busy && call == null && requestId == null,
                         onClick = {
-                            busy = true
-                            status = "Mengirim permintaan ke HP kamera…"
-                            scope.launch {
-                                runCatching { signaling.requestCamera(camera.ownerUid) }
-                                    .onSuccess { id ->
-                                        requestId = id
-                                        requestListener = signaling.observeViewerRequest(id) { request ->
-                                            if (request == null) {
-                                                status = "Permintaan CCTV tidak ditemukan atau sudah berakhir."
-                                                busy = false
-                                                return@observeViewerRequest
-                                            }
-                                            when (request.status) {
-                                                "pending" -> status = "Menunggu HP kamera menerima permintaan…"
-                                                "accepted" -> {
-                                                    val sessionId = request.sessionId
-                                                    if (sessionId != null && call == null) {
-                                                        val controller = CctvCallController(
-                                                            context = context,
-                                                            repository = signaling,
-                                                            scope = scope,
-                                                            onStatus = { status = it },
-                                                            onRemoteVideoTrack = { remoteTrack = it },
-                                                            onError = { error ->
-                                                                requestListener?.remove()
-                                                                requestListener = null
-                                                                call = null
-                                                                remoteTrack = null
-                                                                requestId = null
-                                                                busy = false
-                                                                status = "CCTV gagal: $error"
-                                                            },
-                                                            onSessionEnded = {
-                                                                requestListener?.remove()
-                                                                requestListener = null
-                                                                call = null
-                                                                remoteTrack = null
-                                                                requestId = null
-                                                                busy = false
-                                                                status = "Sesi CCTV berakhir. Anda bisa menghubungkan kembali."
-                                                            }
-                                                        )
-                                                        call = controller
-                                                        controller.joinAsViewer(sessionId)
-                                                        status = "Permintaan diterima. Menghubungkan video…"
-                                                    }
-                                                }
-                                                "declined", "expired", "cancelled" -> {
-                                                    status = "Permintaan CCTV ditolak atau kedaluwarsa."
-                                                    busy = false
-                                                }
-                                            }
-                                        }
-                                        status = "Permintaan terkirim. Menunggu respons…"
-                                    }
-                                    .onFailure {
-                                        status = "Gagal meminta CCTV: ${it.localizedMessage ?: "Firebase error"}"
-                                        busy = false
-                                    }
-                            }
+                            retryArmed = true
+                            startRequest(camera.ownerUid)
                         }
                     ) { Text("LIHAT CCTV") }
                 }
@@ -162,9 +212,9 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().height(220.dp),
                     factory = { viewContext: Context ->
-                        val peerEglContext = checkNotNull(call?.rendererEglContext()) { "Konteks video WebRTC belum siap." }
+                        val egl = checkNotNull(call?.rendererEglContext()) { "Konteks video WebRTC belum siap." }
                         SurfaceViewRenderer(viewContext).apply {
-                            init(peerEglContext, null)
+                            init(egl, null)
                             setEnableHardwareScaler(true)
                             setMirror(false)
                             renderer = this
@@ -184,7 +234,7 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
                 }
             }
             Text(status, color = ViewerPanelMuted, fontSize = 12.sp)
-            if (requestId != null || call != null) {
+            if (requestId != null || call != null || retryArmed) {
                 OutlinedButton(onClick = { stopViewer() }, modifier = Modifier.fillMaxWidth()) {
                     Text("HENTIKAN LIHAT CCTV")
                 }
