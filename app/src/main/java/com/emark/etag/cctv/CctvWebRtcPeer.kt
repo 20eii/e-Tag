@@ -17,16 +17,13 @@ import org.webrtc.VideoTrack
 
 /**
  * One-to-one, video-only WebRTC endpoint.
- *
- * This class deliberately does not create a Recorder, MediaStore item, or file.
- * The caller owns the foreground-service lifecycle and must start it only after
- * an explicit camera-owner action and CAMERA permission grant.
- *
- * STUN is sufficient for initial connectivity tests; production reliability
- * requires a privately managed TURN service and credentials.
+ * Set captureLocalVideo=true only on the explicitly enabled camera-owner device.
+ * A viewer endpoint receives remote video and never opens its own camera.
+ * This class never records media or creates local files.
  */
 class CctvWebRtcPeer(
     context: Context,
+    private val captureLocalVideo: Boolean = false,
     private val onLocalIceCandidate: (WebRtcIceCandidate) -> Unit,
     private val onRemoteVideoTrack: (VideoTrack) -> Unit,
     private val onConnectionState: (PeerConnection.IceConnectionState) -> Unit,
@@ -36,10 +33,10 @@ class CctvWebRtcPeer(
     private val egl = EglBase.create()
     private val factory: PeerConnectionFactory
     private val peer: PeerConnection
-    private val capturer: CameraVideoCapturer?
-    private val textureHelper: SurfaceTextureHelper
-    private val videoSource: org.webrtc.VideoSource
-    private val localVideoTrack: VideoTrack
+    private var capturer: CameraVideoCapturer? = null
+    private var textureHelper: SurfaceTextureHelper? = null
+    private var videoSource: org.webrtc.VideoSource? = null
+    private var localVideoTrack: VideoTrack? = null
 
     init {
         PeerConnectionFactory.initialize(
@@ -51,9 +48,7 @@ class CctvWebRtcPeer(
             .createPeerConnectionFactory()
 
         val configuration = PeerConnection.RTCConfiguration(
-            listOf(
-                PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
-            )
+            listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
         ).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
@@ -67,9 +62,7 @@ class CctvWebRtcPeer(
             override fun onConnectionChange(state: PeerConnection.PeerConnectionState) = Unit
             override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
             override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = Unit
-            override fun onIceCandidate(candidate: WebRtcIceCandidate) {
-                onLocalIceCandidate(candidate)
-            }
+            override fun onIceCandidate(candidate: WebRtcIceCandidate) = onLocalIceCandidate(candidate)
             override fun onIceCandidatesRemoved(candidates: Array<WebRtcIceCandidate>) = Unit
             override fun onAddStream(stream: org.webrtc.MediaStream) {
                 stream.videoTracks.firstOrNull()?.let(onRemoteVideoTrack)
@@ -85,29 +78,29 @@ class CctvWebRtcPeer(
             }
         }) ?: error("WebRTC PeerConnection gagal dibuat.")
 
-        textureHelper = SurfaceTextureHelper.create("eTagCctvCapture", egl.eglBaseContext)
-            ?: error("SurfaceTextureHelper gagal dibuat.")
-        videoSource = factory.createVideoSource(false)
-        capturer = findBackCamera(appContext)
-        checkNotNull(capturer) { "Kamera belakang tidak tersedia untuk WebRTC." }
-        capturer.initialize(textureHelper, appContext, videoSource.capturerObserver)
-        capturer.startCapture(1280, 720, 24)
-        localVideoTrack = factory.createVideoTrack("etag-cctv-video", videoSource)
-        localVideoTrack.setEnabled(true)
-        check(peer.addTrack(localVideoTrack, listOf("etag-cctv-stream")) != null) {
-            "Track video CCTV gagal ditambahkan."
+        if (captureLocalVideo) {
+            val helper = SurfaceTextureHelper.create("eTagCctvCapture", egl.eglBaseContext)
+                ?: error("SurfaceTextureHelper gagal dibuat.")
+            textureHelper = helper
+            val source = factory.createVideoSource(false)
+            videoSource = source
+            val camera = findBackCamera(appContext)
+                ?: error("Kamera belakang tidak tersedia untuk WebRTC.")
+            capturer = camera
+            camera.initialize(helper, appContext, source.capturerObserver)
+            camera.startCapture(1280, 720, 24)
+            val track = factory.createVideoTrack("etag-cctv-video", source)
+            localVideoTrack = track
+            track.setEnabled(true)
+            check(peer.addTrack(track, listOf("etag-cctv-stream")) != null) {
+                "Track video CCTV gagal ditambahkan."
+            }
         }
     }
 
-    fun createOffer(onReady: (String) -> Unit) = createDescription(
-        offer = true,
-        onReady = onReady
-    )
+    fun createOffer(onReady: (String) -> Unit) = createDescription(true, onReady)
 
-    fun createAnswer(onReady: (String) -> Unit) = createDescription(
-        offer = false,
-        onReady = onReady
-    )
+    fun createAnswer(onReady: (String) -> Unit) = createDescription(false, onReady)
 
     fun setRemoteDescription(isOffer: Boolean, sdp: String, onReady: () -> Unit = {}) {
         val type = if (isOffer) SessionDescription.Type.OFFER else SessionDescription.Type.ANSWER
@@ -119,17 +112,16 @@ class CctvWebRtcPeer(
         }, SessionDescription(type, sdp))
     }
 
-    fun addRemoteIceCandidate(candidate: WebRtcIceCandidate): Boolean =
-        peer.addIceCandidate(candidate)
+    fun addRemoteIceCandidate(candidate: WebRtcIceCandidate): Boolean = peer.addIceCandidate(candidate)
 
     fun close() {
         runCatching { capturer?.stopCapture() }
         runCatching { capturer?.dispose() }
-        runCatching { localVideoTrack.dispose() }
-        runCatching { videoSource.dispose() }
+        runCatching { localVideoTrack?.dispose() }
+        runCatching { videoSource?.dispose() }
         runCatching { peer.close() }
         runCatching { peer.dispose() }
-        runCatching { textureHelper.dispose() }
+        runCatching { textureHelper?.dispose() }
         runCatching { factory.dispose() }
         runCatching { egl.release() }
     }
@@ -158,8 +150,7 @@ class CctvWebRtcPeer(
 
     private fun findBackCamera(context: Context): CameraVideoCapturer? {
         val enumerator = Camera2Enumerator(context)
-        val cameraName = enumerator.deviceNames.firstOrNull { !enumerator.isFrontFacing(it) }
-            ?: return null
-        return enumerator.createCapturer(cameraName, null)
+        val name = enumerator.deviceNames.firstOrNull { !enumerator.isFrontFacing(it) } ?: return null
+        return enumerator.createCapturer(name, null)
     }
 }
