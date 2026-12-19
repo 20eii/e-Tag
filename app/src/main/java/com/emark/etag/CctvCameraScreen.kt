@@ -12,6 +12,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -133,7 +134,12 @@ fun CctvCameraScreen() {
                                 it.setSurfaceProvider(previewView.surfaceProvider)
                             }
                             val recorderUseCase = Recorder.Builder()
-                                .setQualitySelector(QualitySelector.from(Quality.SD))
+                                .setQualitySelector(
+                                    QualitySelector.from(
+                                        Quality.HD,
+                                        FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                                    )
+                                )
                                 .build()
                             val video = VideoCapture.withOutput(recorderUseCase)
 
