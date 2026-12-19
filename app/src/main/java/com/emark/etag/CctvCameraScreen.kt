@@ -188,7 +188,7 @@ fun CctvCameraScreen() {
             return
         }
 
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         val outputFile = File(cctvDirectory, "CCTV_$timestamp.mp4")
         val outputOptions = FileOutputOptions.Builder(outputFile).build()
 
@@ -354,6 +354,7 @@ fun CctvCameraScreen() {
                                 setMediaController(MediaController(ctx).apply { setAnchorView(player) })
                                 setOnPreparedListener { it.start() }
                                 setVideoPath(video.absolutePath)
+                                tag = video.absolutePath
                             } },
                             update = { view ->
                                 if (view.tag != video.absolutePath) {
