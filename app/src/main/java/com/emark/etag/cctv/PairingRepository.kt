@@ -69,6 +69,7 @@ class PairingRepository(
             mapOf(
                 "status" to STATUS_REQUESTED,
                 "viewerUid" to viewerUid,
+            "pairingId" to pairingId,
                 "requestedAt" to FieldValue.serverTimestamp()
             )
         ).awaitResult()
