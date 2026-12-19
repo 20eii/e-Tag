@@ -46,6 +46,7 @@ fun CctvPairingPanel() {
     var busy by remember { mutableStateOf(false) }
     var listener by remember { mutableStateOf<ListenerRegistration?>(null) }
     var pairedListener by remember { mutableStateOf<ListenerRegistration?>(null) }
+    var approvalListener by remember { mutableStateOf<ListenerRegistration?>(null) }
     val pairedDevices = remember { mutableStateListOf<PairingRepository.PairedDevice>() }
     val requests = remember { mutableStateListOf<PairingRepository.PairingRequest>() }
 
@@ -63,7 +64,7 @@ fun CctvPairingPanel() {
         }
     }
     DisposableEffect(Unit) {
-        onDispose { listener?.remove(); pairedListener?.remove() }
+        onDispose { listener?.remove(); pairedListener?.remove(); approvalListener?.remove() }
     }
 
     Surface(
@@ -158,7 +159,24 @@ fun CctvPairingPanel() {
             if (pairedDevices.isNotEmpty()) {
                 Text("PERANGKAT TERTAUT", color = PairingPanelAccent, fontSize = 12.sp)
                 pairedDevices.forEach { device ->
-                    Text("Viewer: ${device.viewerUid}", color = Color.White, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Viewer: ${device.viewerUid}", color = Color.White, fontSize = 12.sp)
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    runCatching { repository.revokeViewer(device.viewerUid) }
+                                        .onSuccess { status = "Akses viewer berhasil dicabut." }
+                                        .onFailure { status = "Pencabutan gagal: ${it.localizedMessage ?: \"Firebase error\"}" }
+                                    busy = false
+                                }
+                            }
+                        ) { Text("CABUT AKSES") }
+                    }
                 }
             }
 
@@ -175,8 +193,13 @@ fun CctvPairingPanel() {
                 onClick = {
                     scope.launch {
                         busy = true
-                        runCatching { repository.requestPairing(enteredToken) }
+                        val submittedToken = enteredToken
+                        runCatching { repository.requestPairing(submittedToken) }
                             .onSuccess {
+                                approvalListener?.remove()
+                                approvalListener = repository.observeApproval(submittedToken) { approved ->
+                                    if (approved) status = "PAIRING DISETUJUI. Perangkat viewer sudah terhubung."
+                                }
                                 status = "Permintaan terkirim. Tunggu persetujuan di HP kamera."
                                 enteredToken = ""
                             }
