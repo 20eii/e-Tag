@@ -86,13 +86,17 @@ service cloud.firestore {
         ||
         (resource.data.ownerUid == request.auth.uid
           && resource.data.status == 'requested'
-          && request.resource.data.status in ['approved', 'rejected']
           && request.resource.data.viewerUid == resource.data.viewerUid
-          && request.resource.data.approvedAt == request.time
           && request.resource.data.ownerUid == resource.data.ownerUid
           && request.resource.data.expiresAt == resource.data.expiresAt
           && request.resource.data.createdAt == resource.data.createdAt
-          && request.resource.data.requestedAt == resource.data.requestedAt)
+          && request.resource.data.requestedAt == resource.data.requestedAt
+          && (
+            (request.resource.data.status == 'approved'
+              && request.resource.data.approvedAt == request.time)
+            || (request.resource.data.status == 'rejected'
+              && request.resource.data.approvedAt == resource.data.approvedAt)
+          ))
       );
 
       allow delete: if request.auth != null
