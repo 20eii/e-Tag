@@ -106,9 +106,10 @@ private fun ETagApp() {
                 val active = tags.firstOrNull()
                 val presentAddresses = tags.mapTo(mutableSetOf()) { it.address }
                 rssiSmoothers.keys.retainAll(presentAddresses)
-                smoothedRssi = active?.let { tag ->
-                    rssiSmoothers.getOrPut(tag.address) { RssiSmoother() }.update(tag.rssi)
-                } ?: 0
+                val filteredByAddress = tags.associate { tag ->
+                    tag.address to rssiSmoothers.getOrPut(tag.address) { RssiSmoother() }.update(tag.rssi)
+                }
+                smoothedRssi = active?.let { filteredByAddress[it.address] } ?: 0
             },
             onStatus = { status = it })
     }
