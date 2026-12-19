@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -89,6 +90,7 @@ fun CctvCameraScreen() {
     val context = LocalContext.current
     val exportScope = rememberCoroutineScope()
     var pendingExportFile by remember { mutableStateOf<File?>(null) }
+    var pendingDeleteFile by remember { mutableStateOf<File?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewRequested by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
@@ -323,6 +325,54 @@ fun CctvCameraScreen() {
 
     fun stopRecording() {
         recording?.stop()
+    }
+
+    pendingDeleteFile?.let { file ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteFile = null },
+            title = { Text("Hapus rekaman?") },
+            text = { Text("File ${file.name} akan dihapus permanen dari penyimpanan aplikasi. Tindakan ini tidak dapat dibatalkan.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteFile = null
+                        exportScope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    if (!file.exists() || !file.delete()) {
+                                        error("File tidak dapat dihapus.")
+                                    }
+                                }
+                            }
+                            if (selectedVideo == file) {
+                                videoPlayer?.stopPlayback()
+                                videoPlayer = null
+                                videoPrepared = false
+                                videoPlaying = false
+                                selectedVideo = null
+                            }
+                            refreshSavedVideos()
+                            cameraError = if (result.isSuccess) {
+                                "Rekaman dihapus: ${file.name}"
+                            } else {
+                                "Gagal menghapus rekaman: ${result.exceptionOrNull()?.localizedMessage ?: "kesalahan penyimpanan"}"
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CctvRed,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("HAPUS")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { pendingDeleteFile = null }) {
+                    Text("BATAL", color = CctvMuted)
+                }
+            }
+        )
     }
 
     Column(
@@ -583,6 +633,11 @@ fun CctvCameraScreen() {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
+                            OutlinedButton(onClick = {
+                                pendingDeleteFile = video
+                            }) {
+                                Text("HAPUS", color = CctvRed)
+                            }
                             OutlinedButton(onClick = {
                                 pendingExportFile = video
                                 exportVideoLauncher.launch(video.name)
