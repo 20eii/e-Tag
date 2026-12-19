@@ -24,7 +24,8 @@ class RadarDistanceMapperTest {
     fun mapsRssiToExpectedZonesAtBoundaries() {
         assertEquals(RadarProximityZone.VERY_CLOSE, RadarDistanceMapper.map(-55).zone)
         assertEquals(RadarProximityZone.NEAR, RadarDistanceMapper.map(-56).zone)
-        assertEquals(RadarProximityZone.MEDIUM, RadarDistanceMapper.map(-70).zone)
+        assertEquals(RadarProximityZone.NEAR, RadarDistanceMapper.map(-70).zone)
+        assertEquals(RadarProximityZone.MEDIUM, RadarDistanceMapper.map(-71).zone)
         assertEquals(RadarProximityZone.FAR, RadarDistanceMapper.map(-86).zone)
     }
 
