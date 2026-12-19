@@ -44,7 +44,7 @@ fun CctvPairingPanel() {
     var enteredToken by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Pairing belum dimulai.") }
     var busy by remember { mutableStateOf(false) }
-    var listener by remember { mutableStateOf<ListenerRegistration?>(null) }
+    var listener by remember { mutableStateOf<ListenerRegistration?>(null) }\n    var pairedListener by remember { mutableStateOf<ListenerRegistration?>(null) }\n    val pairedDevices = remember { mutableStateListOf<PairingRepository.PairedDevice>() }
     val requests = remember { mutableStateListOf<PairingRepository.PairingRequest>() }
 
     LaunchedEffect(Unit) {
@@ -52,12 +52,16 @@ fun CctvPairingPanel() {
             listener = repository.observeRequests { request ->
                 if (requests.none { it.viewerUid == request.viewerUid }) requests.add(request)
             }
+            pairedListener = repository.observePairedDevices { devices ->
+                pairedDevices.clear()
+                pairedDevices.addAll(devices)
+            }
         }.onFailure {
             status = "Gagal menyiapkan permintaan pairing: ${it.localizedMessage ?: "Firebase error"}"
         }
     }
     DisposableEffect(Unit) {
-        onDispose { listener?.remove() }
+        onDispose { listener?.remove(); pairedListener?.remove() }
     }
 
     Surface(
@@ -128,7 +132,31 @@ fun CctvPairingPanel() {
                                 }
                             }
                         ) { Text("SETUJUI") }
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    runCatching { repository.rejectViewer(request.viewerUid) }
+                                        .onSuccess {
+                                            requests.removeAll { it.viewerUid == request.viewerUid }
+                                            status = "Permintaan pairing ditolak."
+                                        }
+                                        .onFailure {
+                                            status = "Penolakan gagal: ${it.localizedMessage ?: "Firebase error"}"
+                                        }
+                                    busy = false
+                                }
+                            }
+                        ) { Text("TOLAK") }
                     }
+                }
+            }
+
+            if (pairedDevices.isNotEmpty()) {
+                Text("PERANGKAT TERTAUT", color = PairingPanelAccent, fontSize = 12.sp)
+                pairedDevices.forEach { device ->
+                    Text("Viewer: ${device.viewerUid}", color = Color.White, fontSize = 12.sp)
                 }
             }
 
