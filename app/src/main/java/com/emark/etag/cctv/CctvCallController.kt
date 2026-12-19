@@ -28,6 +28,8 @@ class CctvCallController(
     private var candidateListener: ListenerRegistration? = null
     private var sessionId: String? = null
     private var remoteDescriptionApplied = false
+    private var remoteDescriptionReady = false
+    private val pendingCandidates = mutableListOf<CctvSignalingRepository.IceCandidate>()
     private var answerPublished = false
     private var closed = false
 
@@ -47,6 +49,8 @@ class CctvCallController(
                     if (session.status == "answer_ready" && !remoteDescriptionApplied) {
                         remoteDescriptionApplied = true
                         peer?.setRemoteDescription(isOffer = false, sdp = answer) {
+                            remoteDescriptionReady = true
+                            flushPendingCandidates()
                             onStatus("Jawaban viewer diterima. Menghubungkan video…")
                         }
                     }
@@ -81,6 +85,8 @@ class CctvCallController(
                     if (updated.status == "offer_ready" && !remoteDescriptionApplied) {
                         remoteDescriptionApplied = true
                         peer?.setRemoteDescription(isOffer = true, sdp = offer) {
+                            remoteDescriptionReady = true
+                            flushPendingCandidates()
                             if (answerPublished) return@setRemoteDescription
                             answerPublished = true
                             peer?.createAnswer { answer ->
@@ -141,6 +147,20 @@ class CctvCallController(
     }
 
     private fun addCandidate(candidate: CctvSignalingRepository.IceCandidate) {
+        if (!remoteDescriptionReady) {
+            pendingCandidates.add(candidate)
+            return
+        }
+        addCandidateNow(candidate)
+    }
+
+    private fun flushPendingCandidates() {
+        val queued = pendingCandidates.toList()
+        pendingCandidates.clear()
+        queued.forEach(::addCandidateNow)
+    }
+
+    private fun addCandidateNow(candidate: CctvSignalingRepository.IceCandidate) {
         val remote = peer ?: return
         val accepted = remote.addRemoteIceCandidate(
             WebRtcIceCandidate(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp)
