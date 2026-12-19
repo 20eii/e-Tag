@@ -23,7 +23,7 @@ class PairingRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
     data class PairingCode(val token: String, val expiresAtMillis: Long)
-    data class PairingRequest(val viewerUid: String, val requestedAtMillis: Long?)\n    data class PairedDevice(val viewerUid: String, val pairedAtMillis: Long?)
+    data class PairingRequest(val pairingId: String, val viewerUid: String, val requestedAtMillis: Long?)\n    data class PairedDevice(val viewerUid: String, val pairedAtMillis: Long?)
 
     private val collection get() = firestore.collection(COLLECTION)
 
@@ -76,15 +76,15 @@ class PairingRepository(
     }
 
     /** Owner explicitly approves a pending viewer request. */
-    suspend fun approveViewer(viewerUid: String) {
+    suspend fun approveViewer(pairingId: String, viewerUid: String) {
         val ownerUid = ensureSignedIn()
         require(viewerUid.isNotBlank() && viewerUid != ownerUid)
-        val query = collection.whereEqualTo("ownerUid", ownerUid)
-            .whereEqualTo("viewerUid", viewerUid)
-            .whereEqualTo("status", STATUS_REQUESTED)
-            .limit(1)
-            .get().awaitResult()
-        val document = query.documents.firstOrNull() ?: error("Permintaan pairing tidak ditemukan.")
+        val document = collection.document(pairingId).get().awaitResult()
+        require(document.exists() && document.getString("ownerUid") == ownerUid
+            && document.getString("viewerUid") == viewerUid
+            && document.getString("status") == STATUS_REQUESTED) {
+            "Permintaan pairing tidak ditemukan atau sudah berubah."
+        }
         val batch = firestore.batch()
         val pairId = "${ownerUid}_${viewerUid}"
         val pairDocument = firestore.collection(PAIRS_COLLECTION).document(pairId)
@@ -94,7 +94,7 @@ class PairingRepository(
             "status" to PAIR_ACTIVE,
             "pairedAt" to FieldValue.serverTimestamp()
         ))
-        batch.update(document.reference, mapOf(
+        batch.update(collection.document(pairingId), mapOf(
             "status" to STATUS_APPROVED,
             "approvedAt" to FieldValue.serverTimestamp()
         ))
@@ -102,14 +102,15 @@ class PairingRepository(
     }
 
     /** Owner explicitly rejects a viewer request without creating a device relationship. */
-    suspend fun rejectViewer(viewerUid: String) {
+    suspend fun rejectViewer(pairingId: String, viewerUid: String) {
         val ownerUid = ensureSignedIn()
         require(viewerUid.isNotBlank() && viewerUid != ownerUid)
-        val query = collection.whereEqualTo("ownerUid", ownerUid)
-            .whereEqualTo("viewerUid", viewerUid)
-            .whereEqualTo("status", STATUS_REQUESTED)
-            .limit(1).get().awaitResult()
-        val document = query.documents.firstOrNull() ?: error("Permintaan pairing tidak ditemukan.")
+        val document = collection.document(pairingId).get().awaitResult()
+        require(document.exists() && document.getString("ownerUid") == ownerUid
+            && document.getString("viewerUid") == viewerUid
+            && document.getString("status") == STATUS_REQUESTED) {
+            "Permintaan pairing tidak ditemukan atau sudah berubah."
+        }
         document.reference.update("status", STATUS_REJECTED).awaitResult()
     }
 
@@ -132,13 +133,12 @@ class PairingRepository(
     suspend fun observeRequests(onRequest: (PairingRequest) -> Unit): ListenerRegistration {
         val ownerUid = ensureSignedIn()
         return collection.whereEqualTo("ownerUid", ownerUid)
-            .whereEqualTo("status", STATUS_REQUESTED)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
-                snapshot.documents.forEach { document ->
+                snapshot.documents.filter { it.getString("status") == STATUS_REQUESTED }.forEach { document ->
                     val viewerUid = document.getString("viewerUid") ?: return@forEach
                     val requestedAt = document.getTimestamp("requestedAt")?.toDate()?.time
-                    onRequest(PairingRequest(viewerUid, requestedAt))
+                    onRequest(PairingRequest(document.id, viewerUid, requestedAt))
                 }
             }
     }
