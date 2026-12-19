@@ -86,7 +86,7 @@ service cloud.firestore {
         ||
         (resource.data.ownerUid == request.auth.uid
           && resource.data.status == 'requested'
-          && request.resource.data.status == 'approved'
+          && request.resource.data.status in ['approved', 'rejected']
           && request.resource.data.viewerUid == resource.data.viewerUid
           && request.resource.data.approvedAt == request.time
           && request.resource.data.ownerUid == resource.data.ownerUid
