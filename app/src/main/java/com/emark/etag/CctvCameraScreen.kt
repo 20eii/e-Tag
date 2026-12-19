@@ -3,6 +3,7 @@ package com.emark.etag
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Environment
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -36,6 +37,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +73,28 @@ fun CctvCameraScreen() {
     var isRecording by remember { mutableStateOf(false) }
     var lastSavedPath by remember { mutableStateOf<String?>(null) }
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var savedVideos by remember { mutableStateOf<List<File>>(emptyList()) }
+    var selectedVideo by remember { mutableStateOf<File?>(null) }
+    val activeRecording by rememberUpdatedState(recording)
+
+    fun cctvDirectory(): File {
+        val moviesDirectory = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+            ?: File(context.filesDir, "Movies")
+        return File(moviesDirectory, "e-Tag/CCTV")
+    }
+
+    fun refreshSavedVideos() {
+        savedVideos = cctvDirectory().listFiles { file ->
+            file.isFile && file.extension.equals("mp4", ignoreCase = true)
+        }?.sortedByDescending { it.lastModified() } ?: emptyList()
+        if (selectedVideo == null) selectedVideo = savedVideos.firstOrNull()
+    }
+
+    LaunchedEffect(Unit) { refreshSavedVideos() }
+
+    DisposableEffect(Unit) {
+        onDispose { activeRecording?.stop() }
+    }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -156,9 +181,7 @@ fun CctvCameraScreen() {
         val capture = videoCapture
         if (capture == null || isRecording) return
 
-        val moviesDirectory = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            ?: File(context.filesDir, "Movies")
-        val cctvDirectory = File(moviesDirectory, "e-Tag/CCTV")
+        val cctvDirectory = cctvDirectory()
         if (!cctvDirectory.exists() && !cctvDirectory.mkdirs()) {
             cameraError = "Folder penyimpanan CCTV tidak dapat dibuat."
             return
@@ -185,6 +208,8 @@ fun CctvCameraScreen() {
                                 cameraError = "Rekaman gagal disimpan (kode ${event.error})."
                             } else {
                                 lastSavedPath = outputFile.absolutePath
+                                refreshSavedVideos()
+                                selectedVideo = outputFile
                                 cameraError = null
                             }
                         }
@@ -309,6 +334,44 @@ fun CctvCameraScreen() {
             color = if (isRecording) CctvRed else if (previewRequested) CctvCyan else CctvMuted,
             style = MaterialTheme.typography.bodySmall
         )
+
+        if (savedVideos.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = CctvPanel,
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("REKAMAN LOKAL", color = CctvCyan, style = MaterialTheme.typography.labelLarge)
+                    selectedVideo?.let { video ->
+                        AndroidView(
+                            factory = { ctx -> VideoView(ctx).apply { setVideoPath(video.absolutePath) } },
+                            update = { view ->
+                                if (view.tag != video.absolutePath) {
+                                    view.tag = video.absolutePath
+                                    view.setVideoPath(video.absolutePath)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(190.dp)
+                        )
+                    }
+                    savedVideos.forEach { video ->
+                        OutlinedButton(
+                            onClick = { selectedVideo = video },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                (if (selectedVideo == video) "▶ " else "") + video.name,
+                                color = if (selectedVideo == video) CctvCyan else Color.White
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         lastSavedPath?.let {
             Surface(
