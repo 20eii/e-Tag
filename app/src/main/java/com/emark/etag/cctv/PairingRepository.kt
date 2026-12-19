@@ -121,10 +121,9 @@ class PairingRepository(
         val ownerUid = ensureSignedIn()
         return firestore.collection(PAIRS_COLLECTION)
             .whereEqualTo("ownerUid", ownerUid)
-            .whereEqualTo("status", PAIR_ACTIVE)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
-                onDevices(snapshot.documents.mapNotNull { document ->
+                onDevices(snapshot.documents.filter { it.getString("status") == PAIR_ACTIVE }.mapNotNull { document ->
                     val viewerUid = document.getString("viewerUid") ?: return@mapNotNull null
                     PairedDevice(viewerUid, document.getTimestamp("pairedAt")?.toDate()?.time)
                 })
