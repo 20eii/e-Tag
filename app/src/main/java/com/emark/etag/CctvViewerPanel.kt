@@ -160,7 +160,7 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
                     onDispose { if (track != null && view != null) track.removeSink(view) }
                 }
             }
-            DisposableEffect(egl) { onDispose { renderer?.release(); egl.release() } }\n            Text(status, color = ViewerPanelMuted, fontSize = 12.sp)
+            Text(status, color = ViewerPanelMuted, fontSize = 12.sp)
             if (requestId != null || call != null) {
                 OutlinedButton(onClick = { stopViewer() }, modifier = Modifier.fillMaxWidth()) {
                     Text("HENTIKAN LIHAT CCTV")
