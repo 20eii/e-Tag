@@ -1,0 +1,148 @@
+package com.emark.etag.cctv
+
+import com.google.android.gms.tasks.Task
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * Secure, owner-approved pairing bootstrap for the e-Tag CCTV module.
+ * The QR token is a 256-bit one-time secret; only its SHA-256 digest is stored.
+ * A viewer request never grants access until the camera owner approves it.
+ */
+class PairingRepository(
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
+) {
+    data class PairingCode(val token: String, val expiresAtMillis: Long)
+    data class PairingRequest(val viewerUid: String, val requestedAtMillis: Long?)
+
+    private val collection get() = firestore.collection(COLLECTION)
+
+    suspend fun ensureSignedIn(): String {
+        auth.currentUser?.let { return it.uid }
+        val result = auth.signInAnonymously().awaitResult()
+        return result.user?.uid ?: error("Firebase Auth tidak mengembalikan UID.")
+    }
+
+    /** Create a short-lived code on the camera phone. Share token only through QR/local display. */
+    suspend fun createPairingCode(): PairingCode {
+        val ownerUid = ensureSignedIn()
+        val tokenBytes = ByteArray(32).also(SecureRandom()::nextBytes)
+        val token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes)
+        val documentId = token.sha256Hex()
+        val expiresAt = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(CODE_TTL_MINUTES)
+        val data = mapOf(
+            "ownerUid" to ownerUid,
+            "status" to STATUS_PENDING,
+            "expiresAt" to com.google.firebase.Timestamp(java.util.Date(expiresAt)),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "viewerUid" to null,
+            "requestedAt" to null,
+            "approvedAt" to null
+        )
+        collection.document(documentId).set(data).awaitResult()
+        return PairingCode(token, expiresAt)
+    }
+
+    /** Viewer submits the QR token. This only creates a request; it does not grant camera access. */
+    suspend fun requestPairing(token: String): String {
+        val viewerUid = ensureSignedIn()
+        require(token.length in 40..64) { "Kode pairing tidak valid." }
+        val document = collection.document(token.sha256Hex())
+        val snapshot = document.get().awaitResult()
+        require(snapshot.exists()) { "Kode pairing tidak ditemukan atau sudah kedaluwarsa." }
+        val ownerUid = snapshot.getString("ownerUid") ?: error("Identitas pemilik tidak valid.")
+        val expiresAt = snapshot.getTimestamp("expiresAt")?.toDate()?.time ?: 0L
+        require(expiresAt > System.currentTimeMillis()) { "Kode pairing sudah kedaluwarsa." }
+        require(snapshot.getString("status") == STATUS_PENDING) { "Kode pairing sudah digunakan." }
+        require(ownerUid != viewerUid) { "HP kamera tidak dapat dipasangkan ke dirinya sendiri." }
+        document.update(
+            mapOf(
+                "status" to STATUS_REQUESTED,
+                "viewerUid" to viewerUid,
+                "requestedAt" to FieldValue.serverTimestamp()
+            )
+        ).awaitResult()
+        return ownerUid
+    }
+
+    /** Owner explicitly approves a pending viewer request. */
+    suspend fun approveViewer(viewerUid: String) {
+        val ownerUid = ensureSignedIn()
+        require(viewerUid.isNotBlank() && viewerUid != ownerUid)
+        val query = collection.whereEqualTo("ownerUid", ownerUid)
+            .whereEqualTo("viewerUid", viewerUid)
+            .whereEqualTo("status", STATUS_REQUESTED)
+            .limit(1)
+            .get().awaitResult()
+        val document = query.documents.firstOrNull() ?: error("Permintaan pairing tidak ditemukan.")
+        document.reference.update(
+            mapOf(
+                "status" to STATUS_APPROVED,
+                "approvedAt" to FieldValue.serverTimestamp()
+            )
+        ).awaitResult()
+    }
+
+    /** Observe incoming requests on the camera phone; query is owner-scoped by Firestore rules. */
+    suspend fun observeRequests(onRequest: (PairingRequest) -> Unit): ListenerRegistration {
+        val ownerUid = ensureSignedIn()
+        return collection.whereEqualTo("ownerUid", ownerUid)
+            .whereEqualTo("status", STATUS_REQUESTED)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                snapshot.documents.forEach { document ->
+                    val viewerUid = document.getString("viewerUid") ?: return@forEach
+                    val requestedAt = document.getTimestamp("requestedAt")?.toDate()?.time
+                    onRequest(PairingRequest(viewerUid, requestedAt))
+                }
+            }
+    }
+
+    /** Viewer checks approval for its own UID. */
+    suspend fun observeApproval(token: String, onApproved: (Boolean) -> Unit): ListenerRegistration {
+        val viewerUid = ensureSignedIn()
+        val document = collection.document(token.sha256Hex())
+        return document.addSnapshotListener { snapshot, error ->
+            if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
+            if (snapshot.getString("viewerUid") != viewerUid) return@addSnapshotListener
+            onApproved(snapshot.getString("status") == STATUS_APPROVED)
+        }
+    }
+
+    private fun String.sha256Hex(): String = MessageDigest.getInstance("SHA-256")
+        .digest(toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+
+    private companion object {
+        const val COLLECTION = "cctv_pairing"
+        const val CODE_TTL_MINUTES = 5L
+        const val STATUS_PENDING = "pending"
+        const val STATUS_REQUESTED = "requested"
+        const val STATUS_APPROVED = "approved"
+    }
+}
+
+private suspend fun <T> Task<T>.awaitResult(): T =
+    suspendCancellableCoroutine { continuation ->
+        addOnCompleteListener { task ->
+            if (!continuation.isActive) return@addOnCompleteListener
+            if (task.isSuccessful) {
+                @Suppress("UNCHECKED_CAST")
+                continuation.resume(task.result as T)
+            } else {
+                continuation.resumeWithException(
+                    task.exception ?: IllegalStateException("Operasi Firebase gagal.")
+                )
+            }
+        }
+    }
