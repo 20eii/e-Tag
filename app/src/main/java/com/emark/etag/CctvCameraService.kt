@@ -110,7 +110,7 @@ class CctvCameraService : LifecycleService() {
                                     } else {
                                         updateState(false, "Rekaman CCTV tersimpan: ${file.name}")
                                     }
-                                    stopCameraService()
+                                    finishCameraService()
                                 }
                             }
                         }
@@ -131,7 +131,15 @@ class CctvCameraService : LifecycleService() {
     }
 
     private fun stopCameraService() {
-        recording?.stop()
+        val activeRecording = recording
+        if (activeRecording != null) {
+            activeRecording.stop()
+            return
+        }
+        finishCameraService()
+    }
+
+    private fun finishCameraService() {
         recording = null
         cameraProvider?.unbindAll()
         cameraProvider = null
