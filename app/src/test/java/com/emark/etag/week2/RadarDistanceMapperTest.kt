@@ -48,7 +48,7 @@ class RadarDistanceMapperTest {
         assertEquals(-60, smoother.update(-60))
         assertEquals(-60, smoother.update(-78))
         assertEquals(-60, smoother.update(-61))
-        assertEquals(-61, smoother.update(-62))
+        assertEquals(-62, smoother.update(-62))
     }
 
     @Test
