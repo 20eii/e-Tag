@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.widget.VideoView
-import android.widget.MediaController
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -99,6 +98,9 @@ fun CctvCameraScreen() {
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var savedVideos by remember { mutableStateOf<List<File>>(emptyList()) }
     var selectedVideo by remember { mutableStateOf<File?>(null) }
+    var videoPlayer by remember { mutableStateOf<VideoView?>(null) }
+    var videoPrepared by remember { mutableStateOf(false) }
+    var videoPlaying by remember { mutableStateOf(false) }
     var monitoring by remember { mutableStateOf(false) }
     var monitoringStatus by remember { mutableStateOf("Pemantauan latar belakang belum aktif.") }
     val activeRecording by rememberUpdatedState(recording)
@@ -493,10 +495,16 @@ fun CctvCameraScreen() {
                     selectedVideo?.let { video ->
                         AndroidView(
                             factory = { ctx -> VideoView(ctx).apply {
-                                val player = this
-                                setMediaController(MediaController(ctx).apply { setAnchorView(player) })
-                                setOnPreparedListener { it.start() }
+                                videoPlayer = this
+                                setOnPreparedListener { player ->
+                                    player.seekTo(0)
+                                    videoPrepared = true
+                                    videoPlaying = false
+                                }
+                                setOnCompletionListener { videoPlaying = false }
                                 setOnErrorListener { _, what, extra ->
+                                    videoPrepared = false
+                                    videoPlaying = false
                                     cameraError = "Video tidak dapat diputar (MediaPlayer: $what/$extra). File: ${video.name} • ${formatCctvFileSize(video.length())}"
                                     true
                                 }
@@ -504,10 +512,20 @@ fun CctvCameraScreen() {
                                 tag = video.absolutePath
                             } },
                             update = { view ->
+                                videoPlayer = view
                                 if (view.tag != video.absolutePath) {
+                                    videoPrepared = false
+                                    videoPlaying = false
                                     view.tag = video.absolutePath
-                                    view.setOnPreparedListener { it.start() }
+                                    view.setOnPreparedListener { player ->
+                                        player.seekTo(0)
+                                        videoPrepared = true
+                                        videoPlaying = false
+                                    }
+                                    view.setOnCompletionListener { videoPlaying = false }
                                     view.setOnErrorListener { _, what, extra ->
+                                        videoPrepared = false
+                                        videoPlaying = false
                                         cameraError = "Video tidak dapat diputar (MediaPlayer: $what/$extra). File: ${video.name} • ${formatCctvFileSize(video.length())}"
                                         true
                                     }
@@ -516,6 +534,44 @@ fun CctvCameraScreen() {
                             },
                             modifier = Modifier.fillMaxWidth().height(190.dp)
                         )
+                        androidx.compose.foundation.layout.Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    val player = videoPlayer ?: return@Button
+                                    if (player.isPlaying) {
+                                        player.pause()
+                                        videoPlaying = false
+                                    } else {
+                                        player.start()
+                                        videoPlaying = true
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                enabled = videoPrepared,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CctvCyan,
+                                    contentColor = Color(0xFF080D18)
+                                )
+                            ) {
+                                Text(if (videoPlaying) "PAUSE" else "PUTAR")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    videoPlayer?.let { player ->
+                                        player.pause()
+                                        player.seekTo(0)
+                                    }
+                                    videoPlaying = false
+                                },
+                                modifier = Modifier.weight(1f),
+                                enabled = videoPrepared
+                            ) {
+                                Text("STOP", color = Color.White)
+                            }
+                        }
                     }
                     savedVideos.forEach { video ->
                         Text(
