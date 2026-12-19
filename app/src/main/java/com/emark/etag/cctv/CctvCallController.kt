@@ -7,6 +7,7 @@ import kotlinx.coroutines.launch
 import org.webrtc.IceCandidate as WebRtcIceCandidate
 import org.webrtc.PeerConnection
 import org.webrtc.VideoTrack
+import org.webrtc.EglBase
 import java.util.UUID
 
 /**
@@ -103,6 +104,8 @@ class CctvCallController(
             }.onFailure { fail(it) }
         }
     }
+
+    fun rendererEglContext(): EglBase.Context? = peer?.rendererEglContext()
 
     fun close(closeRemoteSession: Boolean = false) {
         if (closed) return
