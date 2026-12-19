@@ -144,6 +144,21 @@ class PairingRepository(
             }
     }
 
+    /** Owner revokes an existing viewer relationship. */
+    suspend fun revokeViewer(viewerUid: String) {
+        val ownerUid = ensureSignedIn()
+        require(viewerUid.isNotBlank() && viewerUid != ownerUid)
+        val pairId = ownerUid + "_" + viewerUid
+        val reference = firestore.collection(PAIRS_COLLECTION).document(pairId)
+        val snapshot = reference.get().awaitResult()
+        require(snapshot.exists() && snapshot.getString("ownerUid") == ownerUid
+            && snapshot.getString("viewerUid") == viewerUid
+            && snapshot.getString("status") == PAIR_ACTIVE) {
+            "Perangkat tertaut tidak ditemukan."
+        }
+        reference.delete().awaitResult()
+    }
+
     /** Viewer checks approval for its own UID. */
     suspend fun observeApproval(token: String, onApproved: (Boolean) -> Unit): ListenerRegistration {
         val viewerUid = ensureSignedIn()
