@@ -34,6 +34,7 @@ import com.emark.etag.cctv.CctvCallController
 import com.emark.etag.cctv.CctvSignalingRepository
 import com.emark.etag.cctv.PairingRepository
 import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
@@ -73,6 +74,22 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
         busy = false
     }
 
+    fun scheduleRetry() {
+        if (!retryArmed) return
+        scope.launch {
+            delay(2_000)
+            val owner = selectedOwnerUid ?: return@launch
+            val network = connectivity.activeNetwork
+            val capabilities = network?.let { connectivity.getNetworkCapabilities(it) }
+            val online = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            if (retryArmed && online && !busy && call == null && requestId == null) {
+                status = "Mencoba menyambungkan CCTV kembali…"
+                startRequest(owner)
+            }
+        }
+    }
+
     fun startRequest(ownerUid: String) {
         if (busy || call != null || requestId != null) return
         selectedOwnerUid = ownerUid
@@ -88,8 +105,10 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                             requestListener = null
                             requestId = null
                             busy = false
-                            if (retryArmed) status = "Permintaan berakhir. Menunggu jaringan untuk mencoba ulang…"
-                            else status = "Permintaan CCTV tidak ditemukan atau sudah berakhir."
+                            if (retryArmed) {
+                                status = "Permintaan berakhir. Menjadwalkan sambung ulang…"
+                                scheduleRetry()
+                            } else status = "Permintaan CCTV tidak ditemukan atau sudah berakhir."
                             return@observeViewerRequest
                         }
                         when (request.status) {
@@ -102,7 +121,10 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                         repository = signaling,
                                         scope = scope,
                                         onStatus = { status = it },
-                                        onRemoteVideoTrack = { remoteTrack = it },
+                                        onRemoteVideoTrack = {
+                                            remoteTrack = it
+                                            status = "CCTV TERHUBUNG"
+                                        },
                                         onError = { error ->
                                             requestListener?.remove()
                                             requestListener = null
@@ -110,7 +132,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                             remoteTrack = null
                                             requestId = null
                                             busy = false
-                                            status = "CCTV terputus: $error. Menunggu jaringan pulih untuk menyambungkan ulang…"
+                                            status = "CCTV terputus: $error. Menjadwalkan sambung ulang…"
+                                            scheduleRetry()
                                         },
                                         onSessionEnded = {
                                             requestListener?.remove()
@@ -119,7 +142,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                             remoteTrack = null
                                             requestId = null
                                             busy = false
-                                            status = "Sesi CCTV berakhir. Menunggu jaringan untuk menyambungkan ulang…"
+                                            status = "Sesi CCTV berakhir. Menjadwalkan sambung ulang…"
+                                            scheduleRetry()
                                         }
                                     )
                                     call = controller
@@ -141,7 +165,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                 }
                 .onFailure {
                     busy = false
-                    status = "Gagal meminta CCTV: ${it.localizedMessage ?: "Firebase error"}. Menunggu jaringan pulih untuk mencoba ulang…"
+                    status = "Gagal meminta CCTV: ${it.localizedMessage ?: "Firebase error"}. Menjadwalkan sambung ulang…"
+                    scheduleRetry()
                 }
         }
     }
