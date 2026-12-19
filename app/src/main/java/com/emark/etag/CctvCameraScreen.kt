@@ -41,6 +41,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,12 +66,18 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private val CctvPanel = Color(0xFF111A2A)
 private val CctvCyan = Color(0xFF45D6E8)
 private val CctvMuted = Color(0xFF91A0B8)
 private val CctvRed = Color(0xFFFF5252)
+
+private fun formatCctvTime(milliseconds: Int): String {
+    val totalSeconds = milliseconds.coerceAtLeast(0) / 1000
+    return String.format(Locale.US, "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
+}
 
 private fun formatCctvFileSize(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
@@ -104,6 +111,9 @@ fun CctvCameraScreen() {
     var videoPrepared by remember { mutableStateOf(false) }
     var videoPlaying by remember { mutableStateOf(false) }
     var videoExpanded by remember { mutableStateOf(false) }
+    var videoPosition by remember { mutableStateOf(0f) }
+    var videoDuration by remember { mutableStateOf(0) }
+    var videoSeeking by remember { mutableStateOf(false) }
     var monitoring by remember { mutableStateOf(false) }
     var monitoringStatus by remember { mutableStateOf("Pemantauan latar belakang belum aktif.") }
     val activeRecording by rememberUpdatedState(recording)
@@ -142,6 +152,18 @@ fun CctvCameraScreen() {
             file.isFile && file.extension.equals("mp4", ignoreCase = true)
         }?.sortedByDescending { it.lastModified() } ?: emptyList()
         if (selectedVideo == null) selectedVideo = savedVideos.firstOrNull()
+    }
+
+    LaunchedEffect(videoPlaying, videoPrepared, videoSeeking) {
+        while (videoPlaying && videoPrepared) {
+            if (!videoSeeking) {
+                videoPlayer?.let { player ->
+                    videoPosition = player.currentPosition.coerceAtLeast(0).toFloat()
+                    if (player.duration > 0) videoDuration = player.duration
+                }
+            }
+            delay(250)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -549,10 +571,15 @@ fun CctvCameraScreen() {
                                 videoPlayer = this
                                 setOnPreparedListener { player ->
                                     player.seekTo(0)
+                                    videoDuration = player.duration.coerceAtLeast(0)
+                                    videoPosition = 0f
                                     videoPrepared = true
                                     videoPlaying = false
                                 }
-                                setOnCompletionListener { videoPlaying = false }
+                                setOnCompletionListener {
+                                    videoPlaying = false
+                                    videoPosition = videoDuration.toFloat()
+                                }
                                 setOnErrorListener { _, what, extra ->
                                     videoPrepared = false
                                     videoPlaying = false
@@ -573,7 +600,10 @@ fun CctvCameraScreen() {
                                         videoPrepared = true
                                         videoPlaying = false
                                     }
-                                    view.setOnCompletionListener { videoPlaying = false }
+                                    view.setOnCompletionListener {
+                                        videoPlaying = false
+                                        videoPosition = videoDuration.toFloat()
+                                    }
                                     view.setOnErrorListener { _, what, extra ->
                                         videoPrepared = false
                                         videoPlaying = false
@@ -585,6 +615,28 @@ fun CctvCameraScreen() {
                             },
                             modifier = Modifier.fillMaxWidth().height(if (videoExpanded) 360.dp else 190.dp)
                         )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Slider(
+                                value = videoPosition.coerceIn(0f, videoDuration.coerceAtLeast(1).toFloat()),
+                                onValueChange = { value ->
+                                    videoSeeking = true
+                                    videoPosition = value
+                                },
+                                onValueChangeFinished = {
+                                    videoPlayer?.seekTo(videoPosition.toInt())
+                                    videoSeeking = false
+                                },
+                                valueRange = 0f..videoDuration.coerceAtLeast(1).toFloat(),
+                                enabled = videoPrepared && videoDuration > 0
+                            )
+                            androidx.compose.foundation.layout.Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(formatCctvTime(videoPosition.toInt()), color = CctvMuted, style = MaterialTheme.typography.labelSmall)
+                                Text(formatCctvTime(videoDuration), color = CctvMuted, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                         androidx.compose.foundation.layout.Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -616,6 +668,7 @@ fun CctvCameraScreen() {
                                         player.pause()
                                         player.seekTo(0)
                                     }
+                                    videoPosition = 0f
                                     videoPlaying = false
                                 },
                                 modifier = Modifier.weight(1f),
