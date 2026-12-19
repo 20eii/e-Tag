@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.widget.VideoView
@@ -42,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,11 +63,23 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val CctvPanel = Color(0xFF111A2A)
 private val CctvCyan = Color(0xFF45D6E8)
 private val CctvMuted = Color(0xFF91A0B8)
 private val CctvRed = Color(0xFFFF5252)
+
+private fun formatCctvFileSize(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(Locale.US, "%.2f MB", mb)
+    return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+}
 
 /**
  * Local CCTV milestone: explicitly started CameraX preview and silent recording.
@@ -74,6 +88,8 @@ private val CctvRed = Color(0xFFFF5252)
 @Composable
 fun CctvCameraScreen() {
     val context = LocalContext.current
+    val exportScope = rememberCoroutineScope()
+    var pendingExportFile by remember { mutableStateOf<File?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewRequested by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
@@ -86,6 +102,29 @@ fun CctvCameraScreen() {
     var monitoring by remember { mutableStateOf(false) }
     var monitoringStatus by remember { mutableStateOf("Pemantauan latar belakang belum aktif.") }
     val activeRecording by rememberUpdatedState(recording)
+
+    val exportVideoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("video/mp4")
+    ) { destination: Uri? ->
+        val source = pendingExportFile
+        pendingExportFile = null
+        if (destination != null && source != null) {
+            exportScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val output = context.contentResolver.openOutputStream(destination)
+                            ?: error("Lokasi tujuan tidak dapat dibuka.")
+                        output.use { stream -> source.inputStream().use { input -> input.copyTo(stream) } }
+                    }
+                }
+                cameraError = if (result.isSuccess) {
+                    "Video berhasil diekspor: ${source.name}"
+                } else {
+                    "Ekspor video gagal: ${result.exceptionOrNull()?.localizedMessage ?: "kesalahan penyimpanan"}"
+                }
+            }
+        }
+    }
 
     fun cctvDirectory(): File {
         val moviesDirectory = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
@@ -440,7 +479,7 @@ fun CctvCameraScreen() {
                     }
                 }
                 Text(
-                    "Lokasi: penyimpanan aplikasi / Movies/e-Tag/CCTV",
+                    "Folder aplikasi: ${cctvDirectory().absolutePath}",
                     color = CctvMuted,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -457,6 +496,10 @@ fun CctvCameraScreen() {
                                 val player = this
                                 setMediaController(MediaController(ctx).apply { setAnchorView(player) })
                                 setOnPreparedListener { it.start() }
+                                setOnErrorListener { _, what, extra ->
+                                    cameraError = "Video tidak dapat diputar (MediaPlayer: $what/$extra). File: ${video.name} • ${formatCctvFileSize(video.length())}"
+                                    true
+                                }
                                 setVideoPath(video.absolutePath)
                                 tag = video.absolutePath
                             } },
@@ -464,6 +507,10 @@ fun CctvCameraScreen() {
                                 if (view.tag != video.absolutePath) {
                                     view.tag = video.absolutePath
                                     view.setOnPreparedListener { it.start() }
+                                    view.setOnErrorListener { _, what, extra ->
+                                        cameraError = "Video tidak dapat diputar (MediaPlayer: $what/$extra). File: ${video.name} • ${formatCctvFileSize(video.length())}"
+                                        true
+                                    }
                                     view.setVideoPath(video.absolutePath)
                                 }
                             },
@@ -471,14 +518,30 @@ fun CctvCameraScreen() {
                         )
                     }
                     savedVideos.forEach { video ->
-                        OutlinedButton(
-                            onClick = { selectedVideo = video },
-                            modifier = Modifier.fillMaxWidth()
+                        Text(
+                            "${video.name} • ${formatCctvFileSize(video.length())}",
+                            color = CctvMuted,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        androidx.compose.foundation.layout.Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                (if (selectedVideo == video) "▶ " else "") + video.name,
-                                color = if (selectedVideo == video) CctvCyan else Color.White
-                            )
+                            OutlinedButton(
+                                onClick = { selectedVideo = video },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    if (selectedVideo == video) "▶ PUTAR" else "PUTAR",
+                                    color = if (selectedVideo == video) CctvCyan else Color.White
+                                )
+                            }
+                            OutlinedButton(onClick = {
+                                pendingExportFile = video
+                                exportVideoLauncher.launch(video.name)
+                            }) {
+                                Text("EKSPOR", color = CctvCyan)
+                            }
                         }
                     }
                 }
@@ -505,7 +568,7 @@ fun CctvCameraScreen() {
 
         Spacer(Modifier.height(4.dp))
         Text(
-            "Pemantauan latar belakang memakai notifikasi permanen dan tombol Hentikan. Kamera hanya aktif setelah dimulai manual dari aplikasi; layanan tidak otomatis hidup setelah reboot. Streaming jarak jauh belum aktif.",
+            "File rekaman disimpan di folder privat aplikasi: ${cctvDirectory().absolutePath}. Android 11+ biasanya menyembunyikan Android/data dari file manager biasa. Gunakan tombol EKSPOR untuk menyalin video ke folder yang kamu pilih. Pemantauan latar belakang memakai notifikasi permanen dan tombol Hentikan. Kamera hanya aktif setelah dimulai manual dari aplikasi; layanan tidak otomatis hidup setelah reboot. Streaming jarak jauh belum aktif.",
             color = CctvMuted,
             style = MaterialTheme.typography.bodySmall
         )
