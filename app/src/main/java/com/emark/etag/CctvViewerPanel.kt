@@ -175,7 +175,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     }
 
     val latestRetry by rememberUpdatedState<(() -> Unit)?>(if (retryArmed) {
-        { selectedOwnerUid?.let { owner -> startRequest(owner) } }
+        { scheduleRetry() }
     } else null)
 
     fun stopViewer() {
