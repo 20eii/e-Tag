@@ -79,7 +79,8 @@ private fun ETagApp() {
     var lostMode by remember { mutableStateOf(Week4TagService.isMarkedRunning(context)) }
     var status by remember { mutableStateOf("Siap. Pilih mode Tag atau pencarian.") }
     var nearby by remember { mutableStateOf<List<NearbyTag>>(emptyList()) }
-    // Each nearby BLE device gets an independent RSSI history.\n    val rssiSmoothers = remember { mutableMapOf<String, RssiSmoother>() }
+    // Each nearby BLE device gets an independent RSSI history.
+    val rssiSmoothers = remember { mutableMapOf<String, RssiSmoother>() }
     var smoothedRssi by remember { mutableIntStateOf(0) }
     val locationRepository = remember { LocationRepository(context.applicationContext, LocalLocationStore(context.applicationContext)) }
     val firebaseLocationSource = remember { FirebaseFirestoreLocationDataSource() }
@@ -102,7 +103,12 @@ private fun ETagApp() {
         TagScanner(context.applicationContext,
             onTags = { tags ->
                 nearby = tags
-                smoothedRssi = tags.firstOrNull()?.let { smoother.update(it.rssi) } ?: 0
+                val active = tags.firstOrNull()
+                val presentAddresses = tags.mapTo(mutableSetOf()) { it.address }
+                rssiSmoothers.keys.retainAll(presentAddresses)
+                smoothedRssi = active?.let { tag ->
+                    rssiSmoothers.getOrPut(tag.address) { RssiSmoother() }.update(tag.rssi)
+                } ?: 0
             },
             onStatus = { status = it })
     }
