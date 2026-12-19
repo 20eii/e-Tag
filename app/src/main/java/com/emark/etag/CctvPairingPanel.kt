@@ -1,14 +1,16 @@
 package com.emark.etag
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,12 +24,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.emark.etag.cctv.PairingRepository
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.zxing.BarcodeFormat
+import com.journeyapps.barcodescanner.BarcodeEncoder
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -36,36 +42,53 @@ private val PairingPanelBackground = Color(0xFF111A2A)
 private val PairingPanelAccent = Color(0xFF45D6E8)
 private val PairingPanelMuted = Color(0xFF91A0B8)
 
-/** Manual-code pairing UI. A viewer receives no access until the camera owner approves. */
+/** QR-first pairing: scanning a camera-generated QR immediately consumes and links the viewer. */
 @Composable
 fun CctvPairingPanel() {
     val repository = remember { PairingRepository() }
     val scope = rememberCoroutineScope()
     var code by remember { mutableStateOf<PairingRepository.PairingCode?>(null) }
-    var enteredToken by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("Pairing belum dimulai.") }
+    var status by remember { mutableStateOf("Buat QR di HP kamera atau scan QR dari HP viewer.") }
     var busy by remember { mutableStateOf(false) }
-    var listener by remember { mutableStateOf<ListenerRegistration?>(null) }
     var pairedListener by remember { mutableStateOf<ListenerRegistration?>(null) }
-    var approvalListener by remember { mutableStateOf<ListenerRegistration?>(null) }
     val pairedDevices = remember { mutableStateListOf<PairingRepository.PairedDevice>() }
-    val requests = remember { mutableStateListOf<PairingRepository.PairingRequest>() }
+
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val token = result.contents
+        if (token.isNullOrBlank()) {
+            status = "Pemindaian dibatalkan."
+        } else {
+            scope.launch {
+                busy = true
+                status = "Memverifikasi QR dan menghubungkan perangkat…"
+                runCatching { repository.requestPairing(token) }
+                    .onSuccess { ownerUid ->
+                        status = "PAIRING BERHASIL. Terhubung ke HP kamera (${ownerUid.take(10)}…)."
+                    }
+                    .onFailure { error ->
+                        status = "Pairing gagal: ${error.localizedMessage ?: "Firebase error"}"
+                    }
+                busy = false
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         runCatching {
-            listener = repository.observeRequests { request ->
-                if (requests.none { it.viewerUid == request.viewerUid }) requests.add(request)
-            }
             pairedListener = repository.observePairedDevices { devices ->
                 pairedDevices.clear()
                 pairedDevices.addAll(devices)
             }
         }.onFailure {
-            status = "Gagal menyiapkan permintaan pairing: ${it.localizedMessage ?: "Firebase error"}"
+            status = "Gagal menyiapkan daftar perangkat: ${it.localizedMessage ?: "Firebase error"}"
         }
     }
-    DisposableEffect(Unit) {
-        onDispose { listener?.remove(); pairedListener?.remove(); approvalListener?.remove() }
+    DisposableEffect(Unit) { onDispose { pairedListener?.remove() } }
+
+    val qrBitmap = remember(code?.token) {
+        code?.token?.let { token ->
+            runCatching { BarcodeEncoder().encodeBitmap(token, BarcodeFormat.QR_CODE, 720, 720) }.getOrNull()
+        }
     }
 
     Surface(
@@ -79,93 +102,53 @@ fun CctvPairingPanel() {
         ) {
             Text("PAIRING PERANGKAT", color = PairingPanelAccent, fontSize = 12.sp)
             Text(
-                "HP kamera membuat kode. HP viewer memasukkan kode tersebut. Akses hanya aktif setelah disetujui di HP kamera.",
+                "HP kamera tampilkan QR. HP viewer scan QR. Setelah terbaca, kedua perangkat langsung tertaut; QR hanya berlaku 5 menit dan sekali pakai.",
                 color = PairingPanelMuted,
                 fontSize = 13.sp
             )
-
             Button(
                 onClick = {
                     scope.launch {
                         busy = true
-                        status = "Memulai Firebase Authentication…"
+                        status = "Menyiapkan QR pairing…"
                         var stage = "AUTH"
                         try {
-                            val result = repository.createPairingCode { currentStage ->
-                                stage = currentStage
-                                status = if (currentStage == "AUTH") "Menghubungkan Firebase Authentication…" else "Login berhasil. Menyimpan kode ke Cloud Firestore…"
-                            }.let { result ->
-                                result
+                            code = repository.createPairingCode { current ->
+                                stage = current
+                                status = if (current == "AUTH") "Menghubungkan Firebase Authentication…" else "Menyimpan QR ke Cloud Firestore…"
                             }
-                            code = result
-                            status = "Kode dibuat. Berlaku sampai ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(result.expiresAtMillis))}."
-                        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
-                            status = "Waktu habis pada tahap ${if (stage == "AUTH") "Firebase Authentication" else "Cloud Firestore"}. Periksa koneksi dan konfigurasi layanan tersebut."
+                            status = "QR siap. Berlaku sampai ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(code!!.expiresAtMillis))}."
                         } catch (error: Exception) {
-                            val detail = error.localizedMessage ?: error.javaClass.simpleName
-                            status = "Gagal pada tahap ${if (stage == "AUTH") "Authentication" else "Firestore"}: $detail"
-                        } finally {
-                            busy = false
-                        }
+                            status = "Gagal pada ${if (stage == "AUTH") "Authentication" else "Firestore"}: ${error.localizedMessage ?: error.javaClass.simpleName}"
+                        } finally { busy = false }
                     }
                 },
-                enabled = !busy
-            ) { Text(if (busy) "MEMPROSES…" else "BUAT KODE DI HP KAMERA") }
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (busy) "MEMPROSES…" else "BUAT QR DI HP KAMERA") }
 
-            code?.let {
-                Text("KODE PAIRING", color = PairingPanelMuted, fontSize = 11.sp)
-                Text(it.token, color = Color.White, fontSize = 16.sp)
-                Text("Masukkan kode ini secara manual di HP viewer. Jangan bagikan ke orang lain.", color = PairingPanelMuted, fontSize = 12.sp)
+            qrBitmap?.let {
+                Image(
+                    bitmap = it.asImageBitmap(),
+                    contentDescription = "QR pairing e-Tag",
+                    modifier = Modifier.size(240.dp).padding(8.dp)
+                )
+                Text("Tampilkan QR ini di HP kamera, lalu scan dari HP viewer.", color = PairingPanelMuted, fontSize = 12.sp)
             }
 
-            if (requests.isNotEmpty()) {
-                Text("PERMINTAAN MASUK", color = PairingPanelAccent, fontSize = 12.sp)
-                requests.toList().forEach { request ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Viewer: ${request.viewerUid.take(12)}…", color = Color.White, fontSize = 12.sp)
-                            Text("Periksa identitas perangkat sebelum menyetujui.", color = PairingPanelMuted, fontSize = 11.sp)
-                        }
-                        OutlinedButton(
-                            enabled = !busy,
-                            onClick = {
-                                scope.launch {
-                                    busy = true
-                                    runCatching { repository.approveViewer(request.pairingId, request.viewerUid) }
-                                        .onSuccess {
-                                            requests.removeAll { it.viewerUid == request.viewerUid }
-                                            status = "Permintaan disetujui. Fondasi persetujuan tersimpan."
-                                        }
-                                        .onFailure {
-                                            status = "Persetujuan gagal: ${it.localizedMessage ?: "Firebase error"}"
-                                        }
-                                    busy = false
-                                }
-                            }
-                        ) { Text("SETUJUI") }
-                        OutlinedButton(
-                            enabled = !busy,
-                            onClick = {
-                                scope.launch {
-                                    busy = true
-                                    runCatching { repository.rejectViewer(request.pairingId, request.viewerUid) }
-                                        .onSuccess {
-                                            requests.removeAll { it.viewerUid == request.viewerUid }
-                                            status = "Permintaan pairing ditolak."
-                                        }
-                                        .onFailure {
-                                            status = "Penolakan gagal: ${it.localizedMessage ?: "Firebase error"}"
-                                        }
-                                    busy = false
-                                }
-                            }
-                        ) { Text("TOLAK") }
+            OutlinedButton(
+                onClick = {
+                    val options = ScanOptions().apply {
+                        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        setPrompt("Arahkan kamera ke QR e-Tag dari HP kamera")
+                        setBeepEnabled(false)
+                        setOrientationLocked(false)
                     }
-                }
-            }
+                    scanner.launch(options)
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("SCAN QR DI HP VIEWER") }
 
             if (pairedDevices.isNotEmpty()) {
                 Text("PERANGKAT TERTAUT", color = PairingPanelAccent, fontSize = 12.sp)
@@ -174,7 +157,10 @@ fun CctvPairingPanel() {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Viewer: ${device.viewerUid}", color = Color.White, fontSize = 12.sp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Viewer: ${device.viewerUid}", color = Color.White, fontSize = 11.sp)
+                            Text("Akses aktif", color = PairingPanelMuted, fontSize = 11.sp)
+                        }
                         OutlinedButton(
                             enabled = !busy,
                             onClick = {
@@ -190,37 +176,6 @@ fun CctvPairingPanel() {
                     }
                 }
             }
-
-            OutlinedTextField(
-                value = enteredToken,
-                onValueChange = { enteredToken = it.trim() },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Kode dari HP kamera") },
-                singleLine = true
-            )
-            OutlinedButton(
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !busy && enteredToken.isNotBlank(),
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        val submittedToken = enteredToken
-                        try {
-                            repository.requestPairing(submittedToken)
-                            approvalListener?.remove()
-                            approvalListener = repository.observeApproval(submittedToken) { approved ->
-                                if (approved) status = "PAIRING DISETUJUI. Perangkat viewer sudah terhubung."
-                            }
-                            status = "Permintaan terkirim. Tunggu persetujuan di HP kamera."
-                            enteredToken = ""
-                        } catch (error: Exception) {
-                            status = "Permintaan gagal: ${error.localizedMessage ?: "Firebase error"}"
-                        }
-                        busy = false
-                    }
-                }
-            ) { Text("AJUKAN PAIRING DARI HP VIEWER") }
-
             Text(status, color = PairingPanelMuted, fontSize = 12.sp)
         }
     }

@@ -54,6 +54,8 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraXVersion")
     implementation("androidx.camera:camera-video:$cameraXVersion")
     implementation("com.google.guava:guava:33.3.1-android")
+    // QR generation and Activity-based QR scanning for explicit device pairing.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")

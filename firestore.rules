@@ -2,66 +2,37 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /device_locations/{userId} {
-      allow read: if request.auth != null
-        && request.auth.uid == userId;
-
+      allow read: if request.auth != null && request.auth.uid == userId;
       allow create, update: if request.auth != null
         && request.auth.uid == userId
-        && request.resource.data.keys().hasAll([
-          'ownerUid',
-          'latitude',
-          'longitude',
-          'accuracyMeters',
-          'capturedAtMillis',
-          'updatedAt'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'ownerUid',
-          'latitude',
-          'longitude',
-          'accuracyMeters',
-          'capturedAtMillis',
-          'updatedAt'
-        ])
+        && request.resource.data.keys().hasAll(['ownerUid','latitude','longitude','accuracyMeters','capturedAtMillis','updatedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid','latitude','longitude','accuracyMeters','capturedAtMillis','updatedAt'])
         && request.resource.data.ownerUid == userId
         && request.resource.data.latitude is number
-        && request.resource.data.latitude >= -90
-        && request.resource.data.latitude <= 90
+        && request.resource.data.latitude >= -90 && request.resource.data.latitude <= 90
         && request.resource.data.longitude is number
-        && request.resource.data.longitude >= -180
-        && request.resource.data.longitude <= 180
-        && (
-          request.resource.data.accuracyMeters == null
-          || (
-            request.resource.data.accuracyMeters is number
-            && request.resource.data.accuracyMeters >= 0
-          )
-        )
+        && request.resource.data.longitude >= -180 && request.resource.data.longitude <= 180
+        && (request.resource.data.accuracyMeters == null
+          || (request.resource.data.accuracyMeters is number && request.resource.data.accuracyMeters >= 0))
         && request.resource.data.capturedAtMillis is int
         && request.resource.data.capturedAtMillis >= 0
-        && request.resource.data.updatedAt is timestamp
         && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
     }
-    // CCTV pairing uses a 256-bit random token; only its SHA-256 digest is the document ID.
-    // A viewer may request pairing, but only the camera owner can approve access.
+
+    // QR token is 256-bit random; its SHA-256 digest is the document ID.
     match /cctv_pairing/{pairingId} {
       allow get: if request.auth != null
         && pairingId.matches('^[0-9a-f]{64}$')
-        && (
-          resource.data.ownerUid == request.auth.uid
+        && (resource.data.ownerUid == request.auth.uid
           || resource.data.viewerUid == request.auth.uid
-          || (resource.data.status == 'pending' && resource.data.expiresAt > request.time)
-        );
-
-      allow list: if request.auth != null
-        && resource.data.ownerUid == request.auth.uid;
+          || (resource.data.status == 'pending' && resource.data.expiresAt > request.time));
+      allow list: if request.auth != null && resource.data.ownerUid == request.auth.uid;
 
       allow create: if request.auth != null
         && pairingId.matches('^[0-9a-f]{64}$')
-        && request.resource.data.keys().hasOnly([
-          'ownerUid', 'status', 'expiresAt', 'createdAt',
-          'viewerUid', 'requestedAt', 'approvedAt'
-        ])
+        && request.resource.data.keys().hasAll(['ownerUid','status','expiresAt','createdAt','viewerUid','pairedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid','status','expiresAt','createdAt','viewerUid','pairedAt'])
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.expiresAt is timestamp
@@ -69,75 +40,44 @@ service cloud.firestore {
         && request.resource.data.expiresAt <= request.time + duration.value(5, 'm')
         && request.resource.data.createdAt == request.time
         && request.resource.data.viewerUid == null
-        && request.resource.data.requestedAt == null
-        && request.resource.data.approvedAt == null;
+        && request.resource.data.pairedAt == null;
 
-      // Viewer can move a valid, unused code to requested exactly once.
+      // The viewer consumes the token exactly once as part of the same transaction
+      // that creates the pair record; getAfter() verifies both writes atomically.
       allow update: if request.auth != null
-        && request.resource.data.keys().hasAll(['ownerUid', 'status', 'expiresAt', 'createdAt', 'viewerUid', 'requestedAt', 'approvedAt'])
-        && request.resource.data.keys().hasOnly(['ownerUid', 'status', 'expiresAt', 'createdAt', 'viewerUid', 'requestedAt', 'approvedAt'])
-        && (
-        (resource.data.status == 'pending'
-          && resource.data.expiresAt > request.time
-          && request.resource.data.status == 'requested'
-          && request.resource.data.viewerUid == request.auth.uid
-          && request.resource.data.requestedAt == request.time
-          && request.resource.data.ownerUid == resource.data.ownerUid
-          && request.resource.data.expiresAt == resource.data.expiresAt
-          && request.resource.data.createdAt == resource.data.createdAt
-          && request.resource.data.approvedAt == null)
-        ||
-        (resource.data.ownerUid == request.auth.uid
-          && resource.data.status == 'requested'
-          && request.resource.data.viewerUid == resource.data.viewerUid
-          && request.resource.data.ownerUid == resource.data.ownerUid
-          && request.resource.data.expiresAt == resource.data.expiresAt
-          && request.resource.data.createdAt == resource.data.createdAt
-          && request.resource.data.requestedAt == resource.data.requestedAt
-          && (
-            (request.resource.data.status == 'approved'
-              && request.resource.data.approvedAt == request.time)
-            || (request.resource.data.status == 'rejected'
-              && request.resource.data.approvedAt == resource.data.approvedAt)
-          ))
-      );
-
-      allow delete: if request.auth != null
-        && resource.data.ownerUid == request.auth.uid;
+        && resource.data.status == 'pending'
+        && resource.data.expiresAt > request.time
+        && request.resource.data.keys().hasAll(['ownerUid','status','expiresAt','createdAt','viewerUid','pairedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid','status','expiresAt','createdAt','viewerUid','pairedAt'])
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.expiresAt == resource.data.expiresAt
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.status == 'paired'
+        && request.resource.data.viewerUid == request.auth.uid
+        && request.resource.data.viewerUid != resource.data.ownerUid
+        && request.resource.data.pairedAt == request.time;
+      allow delete: if request.auth != null && resource.data.ownerUid == request.auth.uid;
     }
+
     match /cctv_pairs/{pairId} {
       allow get, list: if request.auth != null
-        && (resource.data.ownerUid == request.auth.uid
-          || resource.data.viewerUid == request.auth.uid);
-
+        && (resource.data.ownerUid == request.auth.uid || resource.data.viewerUid == request.auth.uid);
       allow create: if request.auth != null
-        && request.resource.data.keys().hasAll(['ownerUid', 'viewerUid', 'pairingId', 'status', 'pairedAt'])
-        && request.resource.data.keys().hasOnly(['ownerUid', 'viewerUid', 'pairingId', 'status', 'pairedAt'])
-        && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.viewerUid is string
-        && request.resource.data.viewerUid != request.auth.uid
-        && pairId == request.auth.uid + '_' + request.resource.data.viewerUid
+        && request.resource.data.keys().hasAll(['ownerUid','viewerUid','pairingId','status','pairedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid','viewerUid','pairingId','status','pairedAt'])
+        && request.resource.data.ownerUid is string
+        && request.resource.data.ownerUid != request.auth.uid
+        && request.resource.data.viewerUid == request.auth.uid
+        && pairId == request.resource.data.ownerUid + '_' + request.auth.uid
         && request.resource.data.status == 'active'
         && request.resource.data.pairedAt == request.time
         && request.resource.data.pairingId is string
-        && request.resource.data.pairingId.matches('^[0-9a-f]{64}
-        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.viewerUid == request.resource.data.viewerUid
-        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.status == 'approved';
-
+        && request.resource.data.pairingId.matches('^[0-9a-f]{64}$')
+        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.ownerUid == request.resource.data.ownerUid
+        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.viewerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.status == 'paired';
       allow update: if false;
-      allow delete: if request.auth != null
-        && resource.data.ownerUid == request.auth.uid;
-    }
-  }
-}
-)
-        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.ownerUid == request.auth.uid
-        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.viewerUid == request.resource.data.viewerUid
-        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.status == 'approved';
-
-      allow update: if false;
-      allow delete: if request.auth != null
-        && resource.data.ownerUid == request.auth.uid;
+      allow delete: if request.auth != null && resource.data.ownerUid == request.auth.uid;
     }
   }
 }

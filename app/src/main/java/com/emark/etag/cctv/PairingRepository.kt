@@ -13,17 +13,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/**
- * Secure, owner-approved pairing bootstrap for the e-Tag CCTV module.
- * The human-friendly token has 160 bits of entropy; only its SHA-256 digest is stored.
- * A viewer request never grants access until the camera owner approves it.
- */
+/** QR pairing bootstrap. A token is single-use and grants only a durable device link. */
 class PairingRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
     data class PairingCode(val token: String, val expiresAtMillis: Long)
-    data class PairingRequest(val pairingId: String, val viewerUid: String, val requestedAtMillis: Long?)
     data class PairedDevice(val viewerUid: String, val pairedAtMillis: Long?)
 
     private val collection get() = firestore.collection(COLLECTION)
@@ -34,142 +29,86 @@ class PairingRepository(
         return result.user?.uid ?: error("Firebase Auth tidak mengembalikan UID.")
     }
 
-    /** Create a short-lived code on the camera phone. Share token only through QR/local display. */
+    /** Create a five-minute QR token; only its digest is stored in Firestore. */
     suspend fun createPairingCode(onStage: (String) -> Unit = {}): PairingCode {
         onStage("AUTH")
         val ownerUid = ensureSignedIn()
         val tokenBytes = ByteArray(32).also(SecureRandom()::nextBytes)
         val token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes)
-        val documentId = token.sha256Hex()
         val expiresAt = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(CODE_TTL_MINUTES)
-        val data = mapOf(
+        onStage("FIRESTORE")
+        collection.document(token.sha256Hex()).set(mapOf(
             "ownerUid" to ownerUid,
             "status" to STATUS_PENDING,
             "expiresAt" to com.google.firebase.Timestamp(java.util.Date(expiresAt)),
             "createdAt" to FieldValue.serverTimestamp(),
             "viewerUid" to null,
-            "requestedAt" to null,
-            "approvedAt" to null
-        )
-        onStage("FIRESTORE")
-        collection.document(documentId).set(data).awaitResult()
+            "pairedAt" to null
+        )).awaitResult()
         return PairingCode(token, expiresAt)
     }
 
-    /** Viewer submits the QR token. This only creates a request; it does not grant camera access. */
+    /** Atomically consumes a pending token and creates the owner-viewer link. */
     suspend fun requestPairing(token: String): String {
         val viewerUid = ensureSignedIn()
-        require(token.length in 40..64) { "Kode pairing tidak valid." }
-        val document = collection.document(token.sha256Hex())
-        val snapshot = document.get().awaitResult()
-        require(snapshot.exists()) { "Kode pairing tidak ditemukan atau sudah kedaluwarsa." }
-        val ownerUid = snapshot.getString("ownerUid") ?: error("Identitas pemilik tidak valid.")
-        val expiresAt = snapshot.getTimestamp("expiresAt")?.toDate()?.time ?: 0L
-        require(expiresAt > System.currentTimeMillis()) { "Kode pairing sudah kedaluwarsa." }
-        require(snapshot.getString("status") == STATUS_PENDING) { "Kode pairing sudah digunakan." }
-        require(ownerUid != viewerUid) { "HP kamera tidak dapat dipasangkan ke dirinya sendiri." }
-        document.update(
-            mapOf(
-                "status" to STATUS_REQUESTED,
+        require(token.length in 40..64) { "QR pairing tidak valid." }
+        val pairingRef = collection.document(token.sha256Hex())
+        val pairRef = firestore.collection(PAIRS_COLLECTION)
+        return firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(pairingRef)
+            check(snapshot.exists()) { "QR tidak ditemukan atau sudah kedaluwarsa." }
+            val ownerUid = snapshot.getString("ownerUid")
+                ?: error("Identitas pemilik tidak valid.")
+            val expiresAt = snapshot.getTimestamp("expiresAt")?.toDate()?.time ?: 0L
+            check(expiresAt > System.currentTimeMillis()) { "QR pairing sudah kedaluwarsa." }
+            check(snapshot.getString("status") == STATUS_PENDING) {
+                "QR sudah digunakan. Minta HP kamera membuat QR baru."
+            }
+            check(ownerUid != viewerUid) { "HP kamera tidak dapat dipasangkan ke dirinya sendiri." }
+
+            val pairId = "${ownerUid}_${viewerUid}"
+            val existing = transaction.get(pairRef.document(pairId))
+            check(!existing.exists()) { "HP viewer ini sudah tertaut ke HP kamera." }
+            transaction.set(pairRef.document(pairId), mapOf(
+                "ownerUid" to ownerUid,
                 "viewerUid" to viewerUid,
-                "requestedAt" to FieldValue.serverTimestamp()
-            )
-        ).awaitResult()
-        return ownerUid
+                "pairingId" to pairingRef.id,
+                "status" to PAIR_ACTIVE,
+                "pairedAt" to FieldValue.serverTimestamp()
+            ))
+            transaction.update(pairingRef, mapOf(
+                "status" to STATUS_PAIRED,
+                "viewerUid" to viewerUid,
+                "pairedAt" to FieldValue.serverTimestamp()
+            ))
+            ownerUid
+        }.awaitResult()
     }
 
-    /** Owner explicitly approves a pending viewer request. */
-    suspend fun approveViewer(pairingId: String, viewerUid: String) {
-        val ownerUid = ensureSignedIn()
-        require(viewerUid.isNotBlank() && viewerUid != ownerUid)
-        val document = collection.document(pairingId).get().awaitResult()
-        require(document.exists() && document.getString("ownerUid") == ownerUid
-            && document.getString("viewerUid") == viewerUid
-            && document.getString("status") == STATUS_REQUESTED) {
-            "Permintaan pairing tidak ditemukan atau sudah berubah."
-        }
-        val batch = firestore.batch()
-        val pairId = "${ownerUid}_${viewerUid}"
-        val pairDocument = firestore.collection(PAIRS_COLLECTION).document(pairId)
-        batch.set(pairDocument, mapOf(
-            "ownerUid" to ownerUid,
-            "viewerUid" to viewerUid,
-            "pairingId" to pairingId,
-            "status" to PAIR_ACTIVE,
-            "pairedAt" to FieldValue.serverTimestamp()
-        ))
-        batch.update(collection.document(pairingId), mapOf(
-            "status" to STATUS_APPROVED,
-            "approvedAt" to FieldValue.serverTimestamp()
-        ))
-        batch.commit().awaitResult()
-    }
-
-    /** Owner explicitly rejects a viewer request without creating a device relationship. */
-    suspend fun rejectViewer(pairingId: String, viewerUid: String) {
-        val ownerUid = ensureSignedIn()
-        require(viewerUid.isNotBlank() && viewerUid != ownerUid)
-        val document = collection.document(pairingId).get().awaitResult()
-        require(document.exists() && document.getString("ownerUid") == ownerUid
-            && document.getString("viewerUid") == viewerUid
-            && document.getString("status") == STATUS_REQUESTED) {
-            "Permintaan pairing tidak ditemukan atau sudah berubah."
-        }
-        document.reference.update("status", STATUS_REJECTED).awaitResult()
-    }
-
-    /** Observe durable approved viewer relationships on the camera phone. */
     suspend fun observePairedDevices(onDevices: (List<PairedDevice>) -> Unit): ListenerRegistration {
         val ownerUid = ensureSignedIn()
         return firestore.collection(PAIRS_COLLECTION)
             .whereEqualTo("ownerUid", ownerUid)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
-                onDevices(snapshot.documents.filter { it.getString("status") == PAIR_ACTIVE }.mapNotNull { document ->
-                    val viewerUid = document.getString("viewerUid") ?: return@mapNotNull null
-                    PairedDevice(viewerUid, document.getTimestamp("pairedAt")?.toDate()?.time)
+                onDevices(snapshot.documents.filter { it.getString("status") == PAIR_ACTIVE }.mapNotNull { doc ->
+                    val viewerUid = doc.getString("viewerUid") ?: return@mapNotNull null
+                    PairedDevice(viewerUid, doc.getTimestamp("pairedAt")?.toDate()?.time)
                 })
             }
     }
 
-    /** Observe incoming requests on the camera phone; query is owner-scoped by Firestore rules. */
-    suspend fun observeRequests(onRequest: (PairingRequest) -> Unit): ListenerRegistration {
-        val ownerUid = ensureSignedIn()
-        return collection.whereEqualTo("ownerUid", ownerUid)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
-                snapshot.documents.filter { it.getString("status") == STATUS_REQUESTED }.forEach { document ->
-                    val viewerUid = document.getString("viewerUid") ?: return@forEach
-                    val requestedAt = document.getTimestamp("requestedAt")?.toDate()?.time
-                    onRequest(PairingRequest(document.id, viewerUid, requestedAt))
-                }
-            }
-    }
-
-    /** Owner revokes an existing viewer relationship. */
     suspend fun revokeViewer(viewerUid: String) {
         val ownerUid = ensureSignedIn()
         require(viewerUid.isNotBlank() && viewerUid != ownerUid)
-        val pairId = ownerUid + "_" + viewerUid
-        val reference = firestore.collection(PAIRS_COLLECTION).document(pairId)
-        val snapshot = reference.get().awaitResult()
+        val ref = firestore.collection(PAIRS_COLLECTION).document("${ownerUid}_${viewerUid}")
+        val snapshot = ref.get().awaitResult()
         require(snapshot.exists() && snapshot.getString("ownerUid") == ownerUid
             && snapshot.getString("viewerUid") == viewerUid
             && snapshot.getString("status") == PAIR_ACTIVE) {
             "Perangkat tertaut tidak ditemukan."
         }
-        reference.delete().awaitResult()
-    }
-
-    /** Viewer checks approval for its own UID. */
-    suspend fun observeApproval(token: String, onApproved: (Boolean) -> Unit): ListenerRegistration {
-        val viewerUid = ensureSignedIn()
-        val document = collection.document(token.sha256Hex())
-        return document.addSnapshotListener { snapshot, error ->
-            if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
-            if (snapshot.getString("viewerUid") != viewerUid) return@addSnapshotListener
-            onApproved(snapshot.getString("status") == STATUS_APPROVED)
-        }
+        ref.delete().awaitResult()
     }
 
     private fun String.sha256Hex(): String = MessageDigest.getInstance("SHA-256")
@@ -181,9 +120,7 @@ class PairingRepository(
         const val PAIRS_COLLECTION = "cctv_pairs"
         const val CODE_TTL_MINUTES = 5L
         const val STATUS_PENDING = "pending"
-        const val STATUS_REQUESTED = "requested"
-        const val STATUS_APPROVED = "approved"
-        const val STATUS_REJECTED = "rejected"
+        const val STATUS_PAIRED = "paired"
         const val PAIR_ACTIVE = "active"
     }
 }
