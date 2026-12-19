@@ -8,14 +8,13 @@ import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
  * Secure, owner-approved pairing bootstrap for the e-Tag CCTV module.
- * The QR token is a 256-bit one-time secret; only its SHA-256 digest is stored.
+ * The human-friendly token has 160 bits of entropy; only its SHA-256 digest is stored.
  * A viewer request never grants access until the camera owner approves it.
  */
 class PairingRepository(
