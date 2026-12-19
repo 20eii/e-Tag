@@ -51,7 +51,9 @@ fun CctvPairingPanel() {
     var status by remember { mutableStateOf("Buat QR di HP kamera atau scan QR dari HP viewer.") }
     var busy by remember { mutableStateOf(false) }
     var pairedListener by remember { mutableStateOf<ListenerRegistration?>(null) }
+    var cameraListener by remember { mutableStateOf<ListenerRegistration?>(null) }
     val pairedDevices = remember { mutableStateListOf<PairingRepository.PairedDevice>() }
+    val pairedCameras = remember { mutableStateListOf<PairingRepository.PairedCamera>() }
 
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val token = result.contents
@@ -83,7 +85,17 @@ fun CctvPairingPanel() {
             status = "Gagal menyiapkan daftar perangkat: ${it.localizedMessage ?: "Firebase error"}"
         }
     }
-    DisposableEffect(Unit) { onDispose { pairedListener?.remove() } }
+    LaunchedEffect(Unit) {
+        runCatching {
+            cameraListener = repository.observePairedCameras { cameras ->
+                pairedCameras.clear()
+                pairedCameras.addAll(cameras)
+            }
+        }.onFailure {
+            status = "Gagal memuat daftar HP kamera: ${it.localizedMessage ?: "Firebase error"}"
+        }
+    }
+    DisposableEffect(Unit) { onDispose { pairedListener?.remove(); cameraListener?.remove() } }
 
     val qrBitmap = remember(code?.token) {
         code?.token?.let { token ->
@@ -173,6 +185,15 @@ fun CctvPairingPanel() {
                                 }
                             }
                         ) { Text("CABUT AKSES") }
+                    }
+                }
+            }
+            if (pairedCameras.isNotEmpty()) {
+                Text("HP KAMERA TERTAUT", color = PairingPanelAccent, fontSize = 12.sp)
+                pairedCameras.forEach { camera ->
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Text("Kamera: ${camera.ownerUid}", color = Color.White, fontSize = 11.sp)
+                        Text("Tertaut • siap dipilih untuk CCTV remote", color = PairingPanelMuted, fontSize = 11.sp)
                     }
                 }
             }
