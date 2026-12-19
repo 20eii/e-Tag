@@ -71,7 +71,7 @@ class Week4TagService : Service() {
             while (isActive) {
                 val bluetoothEnabled = try {
                     (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.isEnabled == true
-                } catch (_: SecurityException) {
+                } catch (_: Exception) {
                     false
                 }
                 if (!bluetoothEnabled) {
@@ -90,7 +90,7 @@ class Week4TagService : Service() {
         val issues = mutableListOf<String>()
         val bluetoothOn = try {
             (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.isEnabled == true
-        } catch (_: SecurityException) { false }
+        } catch (_: Exception) { false }
         if (!bluetoothOn) issues += "Bluetooth mati"
 
         val connected = try {
@@ -146,8 +146,13 @@ class Week4TagService : Service() {
 
     private fun markStopped(message: String) {
         getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_RUNNING, false).apply()
-        refreshNotification(message)
+            .edit()
+            .putBoolean(KEY_RUNNING, false)
+            .putString(KEY_LAST_STATUS, message)
+            .apply()
+        // A failed startup must not leave an ongoing notification behind.
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
     }
 
     override fun onDestroy() {
@@ -168,6 +173,7 @@ class Week4TagService : Service() {
         const val ACTION_STOP = "com.emark.etag.action.STOP_LOST_MODE"
         const val STATE_PREFS = "etag_lost_mode_state"
         const val KEY_RUNNING = "running"
+        const val KEY_LAST_STATUS = "last_status"
 
         fun isMarkedRunning(context: Context): Boolean {
             val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
