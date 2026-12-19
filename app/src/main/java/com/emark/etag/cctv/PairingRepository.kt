@@ -23,7 +23,7 @@ class PairingRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
     data class PairingCode(val token: String, val expiresAtMillis: Long)
-    data class PairingRequest(val viewerUid: String, val requestedAtMillis: Long?)
+    data class PairingRequest(val viewerUid: String, val requestedAtMillis: Long?)\n    data class PairedDevice(val viewerUid: String, val pairedAtMillis: Long?)
 
     private val collection get() = firestore.collection(COLLECTION)
 
@@ -85,12 +85,47 @@ class PairingRepository(
             .limit(1)
             .get().awaitResult()
         val document = query.documents.firstOrNull() ?: error("Permintaan pairing tidak ditemukan.")
-        document.reference.update(
-            mapOf(
-                "status" to STATUS_APPROVED,
-                "approvedAt" to FieldValue.serverTimestamp()
-            )
-        ).awaitResult()
+        val batch = firestore.batch()
+        val pairId = "${ownerUid}_${viewerUid}"
+        val pairDocument = firestore.collection(PAIRS_COLLECTION).document(pairId)
+        batch.set(pairDocument, mapOf(
+            "ownerUid" to ownerUid,
+            "viewerUid" to viewerUid,
+            "status" to PAIR_ACTIVE,
+            "pairedAt" to FieldValue.serverTimestamp()
+        ))
+        batch.update(document.reference, mapOf(
+            "status" to STATUS_APPROVED,
+            "approvedAt" to FieldValue.serverTimestamp()
+        ))
+        batch.commit().awaitResult()
+    }
+
+    /** Owner explicitly rejects a viewer request without creating a device relationship. */
+    suspend fun rejectViewer(viewerUid: String) {
+        val ownerUid = ensureSignedIn()
+        require(viewerUid.isNotBlank() && viewerUid != ownerUid)
+        val query = collection.whereEqualTo("ownerUid", ownerUid)
+            .whereEqualTo("viewerUid", viewerUid)
+            .whereEqualTo("status", STATUS_REQUESTED)
+            .limit(1).get().awaitResult()
+        val document = query.documents.firstOrNull() ?: error("Permintaan pairing tidak ditemukan.")
+        document.reference.update("status", STATUS_REJECTED).awaitResult()
+    }
+
+    /** Observe durable approved viewer relationships on the camera phone. */
+    suspend fun observePairedDevices(onDevices: (List<PairedDevice>) -> Unit): ListenerRegistration {
+        val ownerUid = ensureSignedIn()
+        return firestore.collection(PAIRS_COLLECTION)
+            .whereEqualTo("ownerUid", ownerUid)
+            .whereEqualTo("status", PAIR_ACTIVE)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                onDevices(snapshot.documents.mapNotNull { document ->
+                    val viewerUid = document.getString("viewerUid") ?: return@mapNotNull null
+                    PairedDevice(viewerUid, document.getTimestamp("pairedAt")?.toDate()?.time)
+                })
+            }
     }
 
     /** Observe incoming requests on the camera phone; query is owner-scoped by Firestore rules. */
@@ -124,11 +159,11 @@ class PairingRepository(
         .joinToString("") { "%02x".format(it) }
 
     private companion object {
-        const val COLLECTION = "cctv_pairing"
+        const val COLLECTION = "cctv_pairing"\n        const val PAIRS_COLLECTION = "cctv_pairs"
         const val CODE_TTL_MINUTES = 5L
         const val STATUS_PENDING = "pending"
         const val STATUS_REQUESTED = "requested"
-        const val STATUS_APPROVED = "approved"
+        const val STATUS_APPROVED = "approved"\n        const val STATUS_REJECTED = "rejected"\n        const val PAIR_ACTIVE = "active"
     }
 }
 
