@@ -63,10 +63,6 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
 
     val latestCall by rememberUpdatedState(call)
     val latestRequestListener by rememberUpdatedState(requestListener)
-    val latestRetry by rememberUpdatedState<(() -> Unit)?>(if (retryArmed) {
-        { selectedOwnerUid?.let { owner -> startRequest(owner) } }
-    } else null)
-
     fun clearCurrentAttempt(closeRemote: Boolean) {
         requestListener?.remove()
         requestListener = null
@@ -149,6 +145,10 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                 }
         }
     }
+
+    val latestRetry by rememberUpdatedState<(() -> Unit)?>(if (retryArmed) {
+        { selectedOwnerUid?.let { owner -> startRequest(owner) } }
+    } else null)
 
     fun stopViewer() {
         retryArmed = false
