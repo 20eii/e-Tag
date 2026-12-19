@@ -74,21 +74,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
         busy = false
     }
 
-    fun scheduleRetry() {
-        if (!retryArmed) return
-        scope.launch {
-            delay(2_000)
-            val owner = selectedOwnerUid ?: return@launch
-            val network = connectivity.activeNetwork
-            val capabilities = network?.let { connectivity.getNetworkCapabilities(it) }
-            val online = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            if (retryArmed && online && !busy && call == null && requestId == null) {
-                status = "Mencoba menyambungkan CCTV kembali…"
-                startRequest(owner)
-            }
-        }
-    }
+    var scheduleRetry: () -> Unit = {}
 
     fun startRequest(ownerUid: String) {
         if (busy || call != null || requestId != null) return
@@ -168,6 +154,23 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                     status = "Gagal meminta CCTV: ${it.localizedMessage ?: "Firebase error"}. Menjadwalkan sambung ulang…"
                     scheduleRetry()
                 }
+        }
+    }
+
+    scheduleRetry = {
+        if (retryArmed) {
+            scope.launch {
+                delay(2_000)
+                val owner = selectedOwnerUid ?: return@launch
+                val network = connectivity.activeNetwork
+                val capabilities = network?.let { connectivity.getNetworkCapabilities(it) }
+                val online = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (retryArmed && online && !busy && call == null && requestId == null) {
+                    status = "Mencoba menyambungkan CCTV kembali…"
+                    startRequest(owner)
+                }
+            }
         }
     }
 
