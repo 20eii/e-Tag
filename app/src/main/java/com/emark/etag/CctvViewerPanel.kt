@@ -125,6 +125,15 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
                                                                 requestId = null
                                                                 busy = false
                                                                 status = "CCTV gagal: $error"
+                                                            },
+                                                            onSessionEnded = {
+                                                                requestListener?.remove()
+                                                                requestListener = null
+                                                                call = null
+                                                                remoteTrack = null
+                                                                requestId = null
+                                                                busy = false
+                                                                status = "Sesi CCTV berakhir. Anda bisa menghubungkan kembali."
                                                             }
                                                         )
                                                         call = controller
