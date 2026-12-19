@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,7 +31,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.emark.etag.cctv.CctvCallController
 import com.emark.etag.cctv.CctvSignalingRepository
 import kotlinx.coroutines.launch
-import org.webrtc.EglBase
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
 
@@ -43,7 +43,6 @@ private val ViewerPanelMuted = Color(0xFF91A0B8)
 fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCamera>) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val egl = remember { EglBase.create() }
     var renderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
     val signaling = remember { CctvSignalingRepository() }
     var requestId by remember { mutableStateOf<String?>(null) }
@@ -52,6 +51,8 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
     var remoteTrack by remember { mutableStateOf<VideoTrack?>(null) }
     var status by remember { mutableStateOf("Pilih HP kamera tertaut, lalu tekan Lihat CCTV.") }
     var busy by remember { mutableStateOf(false) }
+    val latestCall by rememberUpdatedState(call)
+    val latestRequestListener by rememberUpdatedState(requestListener)
 
     fun stopViewer() {
         requestListener?.remove()
@@ -66,8 +67,8 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
 
     DisposableEffect(Unit) {
         onDispose {
-            requestListener?.remove()
-            call?.close(closeRemoteSession = true)
+            latestRequestListener?.remove()
+            latestCall?.close(closeRemoteSession = true)
         }
     }
 
@@ -140,12 +141,13 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
                     ) { Text("LIHAT CCTV") }
                 }
             }
-            if (remoteTrack != null) {
+            if (remoteTrack != null && call != null) {
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().height(220.dp),
-                    factory = { context: Context ->
-                        SurfaceViewRenderer(context).apply {
-                            init(egl.eglBaseContext, null)
+                    factory = { viewContext: Context ->
+                        val peerEglContext = checkNotNull(call?.rendererEglContext()) { "Konteks video WebRTC belum siap." }
+                        SurfaceViewRenderer(viewContext).apply {
+                            init(peerEglContext, null)
                             setEnableHardwareScaler(true)
                             setMirror(false)
                             renderer = this
