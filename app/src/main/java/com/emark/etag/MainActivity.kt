@@ -307,6 +307,27 @@ private fun ETagApp() {
                         }
                         ModuleCard("FIREBASE • CLOUD BACKUP", "Lokasi disimpan lokal terlebih dahulu, lalu dicadangkan ke Firestore menggunakan akun anonim per instalasi.")
                         Text(cloudStatus, color = Muted, fontSize = 12.sp)
+                        if (savedLocation != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    val locationToSync = savedLocation
+                                    if (locationToSync != null) {
+                                        coroutineScope.launch {
+                                            cloudStatus = "Mengirim ulang lokasi tersimpan ke Firebase…"
+                                            cloudStatus = runCatching {
+                                                firebaseLocationSource.publish(locationToSync)
+                                                "Lokasi tersimpan berhasil dicadangkan ke cloud pribadi."
+                                            }.getOrElse { error ->
+                                                "Cloud belum tersinkron: " + (error.localizedMessage ?: "periksa Firebase Auth/Firestore")
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("COBA SINKRONKAN ULANG")
+                            }
+                        }
                     }
                     else -> {
                         ModuleCard("M4 • GUARDIAN & LOST MODE", "Guardian memantau Bluetooth, internet tervalidasi, layanan lokasi, dan baterai.")
