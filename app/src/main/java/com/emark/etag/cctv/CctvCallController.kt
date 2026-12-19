@@ -3,6 +3,8 @@ package com.emark.etag.cctv
 import android.content.Context
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.webrtc.IceCandidate as WebRtcIceCandidate
 import org.webrtc.PeerConnection
@@ -34,6 +36,8 @@ class CctvCallController(
     private val pendingCandidates = mutableListOf<CctvSignalingRepository.IceCandidate>()
     private var answerPublished = false
     private var closed = false
+    private var disconnectJob: Job? = null
+    private var lastIceState: PeerConnection.IceConnectionState? = null
 
     /** Called only after the camera owner explicitly enables CCTV for this viewer. */
     fun startAsCamera(viewerUid: String, onSessionReady: (String) -> Unit) {
@@ -127,6 +131,8 @@ class CctvCallController(
     fun close(closeRemoteSession: Boolean = false) {
         if (closed) return
         closed = true
+        disconnectJob?.cancel()
+        disconnectJob = null
         sessionListener?.remove()
         candidateListener?.remove()
         sessionListener = null
@@ -145,9 +151,29 @@ class CctvCallController(
         onLocalIceCandidate = { candidate -> publishCandidate(candidate, capture) },
         onRemoteVideoTrack = onRemoteVideoTrack,
         onConnectionState = { state ->
+            lastIceState = state
             onStatus(stateLabel(state))
-            if (state == PeerConnection.IceConnectionState.FAILED) {
-                fail(IllegalStateException("Jalur jaringan WebRTC gagal. Silakan coba sambungkan kembali."))
+            when (state) {
+                PeerConnection.IceConnectionState.DISCONNECTED -> {
+                    disconnectJob?.cancel()
+                    disconnectJob = scope.launch {
+                        delay(12_000)
+                        if (!closed && lastIceState == PeerConnection.IceConnectionState.DISCONNECTED) {
+                            fail(IllegalStateException("Koneksi WebRTC terputus lebih dari 12 detik. Mencoba sambungkan ulang."))
+                        }
+                    }
+                }
+                PeerConnection.IceConnectionState.CONNECTED,
+                PeerConnection.IceConnectionState.COMPLETED -> {
+                    disconnectJob?.cancel()
+                    disconnectJob = null
+                }
+                PeerConnection.IceConnectionState.FAILED -> {
+                    disconnectJob?.cancel()
+                    disconnectJob = null
+                    fail(IllegalStateException("Jalur jaringan WebRTC gagal. Silakan coba sambungkan kembali."))
+                }
+                else -> Unit
             }
         },
         onError = { message -> fail(IllegalStateException(message)) }
