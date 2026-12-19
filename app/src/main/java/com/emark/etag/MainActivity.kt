@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -71,7 +72,8 @@ private fun ETagApp() {
         ETagTab("Tag", Icons.Rounded.Bluetooth),
         ETagTab("Radar", Icons.Rounded.Explore),
         ETagTab("Peta", Icons.Rounded.Map),
-        ETagTab("Guardian", Icons.Rounded.Security)
+        ETagTab("Guardian", Icons.Rounded.Security),
+        ETagTab("CCTV", Icons.Rounded.Videocam)
     )
     var selected by remember { mutableIntStateOf(0) }
     var tagActive by remember { mutableStateOf(false) }
@@ -252,7 +254,7 @@ private fun ETagApp() {
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp, vertical = 18.dp)) {
                 Text("e-TAG", color = Cyan, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
                 Spacer(Modifier.height(8.dp))
-                Text(listOf("Perangkat Tag", "Radar & Kedekatan", "Peta Lokasi", "Guardian Center")[selected],
+                Text(listOf("Perangkat Tag", "Radar & Kedekatan", "Peta Lokasi", "Guardian Center", "CCTV Rumah")[selected],
                     color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(20.dp))
                 when (selected) {
@@ -336,7 +338,7 @@ private fun ETagApp() {
                             }
                         }
                     }
-                    else -> {
+                    3 -> {
                         ModuleCard("M4 • GUARDIAN & LOST MODE", "Guardian memantau Bluetooth, internet tervalidasi, layanan lokasi, dan baterai.")
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = { guardianStatus = guardianMonitor.snapshot() }, modifier = Modifier.fillMaxWidth(),
@@ -360,6 +362,7 @@ private fun ETagApp() {
                             colors = ButtonDefaults.buttonColors(containerColor = if (lostMode) Color(0xFFB94747) else Cyan, contentColor = if (lostMode) Color.White else Ink)
                         ) { Text(if (lostMode) "MATIKAN LOST MODE" else "AKTIFKAN LOST MODE", fontWeight = FontWeight.Bold) }
                     }
+                    4 -> CctvCameraScreen()
                 }
             }
         }
