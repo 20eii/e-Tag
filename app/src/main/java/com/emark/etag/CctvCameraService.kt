@@ -38,6 +38,7 @@ class CctvCameraService : LifecycleService() {
     private var recording: Recording? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var cameraStarted = false
+    private var stopRequested = false
 
     override fun onCreate() {
         super.onCreate()
@@ -62,7 +63,10 @@ class CctvCameraService : LifecycleService() {
             return START_NOT_STICKY
         }
 
-        if (!cameraStarted) startCamera(startId)
+        if (!cameraStarted) {
+            stopRequested = false
+            startCamera(startId)
+        }
         return START_NOT_STICKY
     }
 
@@ -71,6 +75,7 @@ class CctvCameraService : LifecycleService() {
         try {
             val future = ProcessCameraProvider.getInstance(applicationContext)
             future.addListener({
+                if (stopRequested || isDestroyed) return@addListener
                 try {
                     val provider = future.get()
                     val recorderUseCase = Recorder.Builder()
@@ -129,6 +134,7 @@ class CctvCameraService : LifecycleService() {
     }
 
     private fun stopCameraService() {
+        stopRequested = true
         val activeRecording = recording
         if (activeRecording != null) {
             activeRecording.stop()
