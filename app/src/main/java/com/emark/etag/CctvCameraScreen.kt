@@ -77,6 +77,7 @@ fun CctvCameraScreen() {
     }
 
     DisposableEffect(previewRequested, lifecycleOwner, context) {
+        var disposed = false
         var boundProvider: ProcessCameraProvider? = null
         var boundPreview: Preview? = null
 
@@ -84,24 +85,26 @@ fun CctvCameraScreen() {
             try {
                 val providerFuture = ProcessCameraProvider.getInstance(context)
                 providerFuture.addListener({
-                    try {
-                        val provider = providerFuture.get()
-                        val preview = Preview.Builder().build().also {
-                            it.setSurfaceProvider(previewView.surfaceProvider)
+                    if (!disposed) {
+                        try {
+                            val provider = providerFuture.get()
+                            val preview = Preview.Builder().build().also {
+                                it.setSurfaceProvider(previewView.surfaceProvider)
+                            }
+                            provider.unbindAll()
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                CameraSelector.DEFAULT_BACK_CAMERA,
+                                preview
+                            )
+                            boundProvider = provider
+                            boundPreview = preview
+                            cameraError = null
+                        } catch (error: Exception) {
+                            previewRequested = false
+                            cameraError = error.localizedMessage
+                                ?: "Kamera tidak dapat dijalankan pada perangkat ini."
                         }
-                        provider.unbindAll()
-                        provider.bindToLifecycle(
-                            lifecycleOwner,
-                            CameraSelector.DEFAULT_BACK_CAMERA,
-                            preview
-                        )
-                        boundProvider = provider
-                        boundPreview = preview
-                        cameraError = null
-                    } catch (error: Exception) {
-                        previewRequested = false
-                        cameraError = error.localizedMessage
-                            ?: "Kamera tidak dapat dijalankan pada perangkat ini."
                     }
                 }, ContextCompat.getMainExecutor(context))
             } catch (error: Exception) {
@@ -112,6 +115,7 @@ fun CctvCameraScreen() {
         }
 
         onDispose {
+            disposed = true
             val provider = boundProvider
             val preview = boundPreview
             if (provider != null && preview != null) {
