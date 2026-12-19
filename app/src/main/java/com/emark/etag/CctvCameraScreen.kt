@@ -418,17 +418,37 @@ fun CctvCameraScreen() {
             style = MaterialTheme.typography.bodySmall
         )
 
-        if (savedVideos.isNotEmpty()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = CctvPanel,
-                shape = RoundedCornerShape(18.dp)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = CctvPanel,
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("REKAMAN LOKAL", color = CctvCyan, style = MaterialTheme.typography.labelLarge)
+                    OutlinedButton(onClick = { refreshSavedVideos() }) {
+                        Text("MUAT ULANG", color = CctvCyan)
+                    }
+                }
+                Text(
+                    "Lokasi: penyimpanan aplikasi / Movies/e-Tag/CCTV",
+                    color = CctvMuted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (savedVideos.isEmpty()) {
+                    Text(
+                        "Belum ada file rekaman yang ditemukan. Mulai pemantauan, tunggu beberapa saat, lalu tekan Hentikan. Setelah itu tekan MUAT ULANG.",
+                        color = CctvMuted,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
                     selectedVideo?.let { video ->
                         AndroidView(
                             factory = { ctx -> VideoView(ctx).apply {
