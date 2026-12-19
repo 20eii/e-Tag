@@ -171,7 +171,7 @@ fun CctvPairingPanel() {
                                     busy = true
                                     runCatching { repository.revokeViewer(device.viewerUid) }
                                         .onSuccess { status = "Akses viewer berhasil dicabut." }
-                                        .onFailure { status = "Pencabutan gagal: ${it.localizedMessage ?: \"Firebase error\"}" }
+                                        .onFailure { status = "Pencabutan gagal: ${it.localizedMessage ?: "Firebase error"}" }
                                     busy = false
                                 }
                             }
