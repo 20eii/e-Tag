@@ -141,8 +141,6 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
                 }
             }
             if (remoteTrack != null) {
-                val egl = remember { EglBase.create() }
-                var renderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().height(220.dp),
                     factory = { context: Context ->
@@ -161,7 +159,6 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
                     if (track != null && view != null) track.addSink(view)
                     onDispose { if (track != null && view != null) track.removeSink(view) }
                 }
-                DisposableEffect(egl) { onDispose { renderer?.release(); egl.release() } }
             }
             DisposableEffect(egl) { onDispose { renderer?.release(); egl.release() } }\n            Text(status, color = ViewerPanelMuted, fontSize = 12.sp)
             if (requestId != null || call != null) {
