@@ -150,7 +150,7 @@ class CctvCallController(
                 fail(IllegalStateException("Jalur jaringan WebRTC gagal. Silakan coba sambungkan kembali."))
             }
         },
-        onError = onError
+        onError = { message -> fail(IllegalStateException(message)) }
     )
 
     private fun publishCandidate(candidate: WebRtcIceCandidate, fromCamera: Boolean) {
