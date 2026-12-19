@@ -119,6 +119,18 @@ service cloud.firestore {
         && pairId == request.auth.uid + '_' + request.resource.data.viewerUid
         && request.resource.data.status == 'active'
         && request.resource.data.pairedAt == request.time
+        && request.resource.data.pairingId is string
+        && request.resource.data.pairingId.matches('^[0-9a-f]{64}
+        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.viewerUid == request.resource.data.viewerUid
+        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.status == 'approved';
+
+      allow update: if false;
+      allow delete: if request.auth != null
+        && resource.data.ownerUid == request.auth.uid;
+    }
+  }
+}
+)
         && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.ownerUid == request.auth.uid
         && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.viewerUid == request.resource.data.viewerUid
         && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.status == 'approved';
