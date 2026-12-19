@@ -120,7 +120,7 @@ fun CctvPairingPanel() {
                             onClick = {
                                 scope.launch {
                                     busy = true
-                                    runCatching { repository.approveViewer(request.viewerUid) }
+                                    runCatching { repository.approveViewer(request.pairingId, request.viewerUid) }
                                         .onSuccess {
                                             requests.removeAll { it.viewerUid == request.viewerUid }
                                             status = "Permintaan disetujui. Fondasi persetujuan tersimpan."
@@ -137,7 +137,7 @@ fun CctvPairingPanel() {
                             onClick = {
                                 scope.launch {
                                     busy = true
-                                    runCatching { repository.rejectViewer(request.viewerUid) }
+                                    runCatching { repository.rejectViewer(request.pairingId, request.viewerUid) }
                                         .onSuccess {
                                             requests.removeAll { it.viewerUid == request.viewerUid }
                                             status = "Permintaan pairing ditolak."
