@@ -2,12 +2,20 @@ package com.emark.etag
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,17 +46,19 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val CctvPanel = Color(0xFF111A2A)
 private val CctvCyan = Color(0xFF45D6E8)
 private val CctvMuted = Color(0xFF91A0B8)
+private val CctvRed = Color(0xFFFF5252)
 
 /**
- * First CCTV milestone: an explicitly started local CameraX preview.
- *
- * This is intentionally not advertised as remote streaming or background CCTV yet.
- * Remote WebRTC, authenticated pairing, recording, and the camera foreground
- * service are separate follow-up milestones.
+ * Local CCTV milestone: explicitly started CameraX preview and silent recording.
+ * Remote streaming and background camera operation are intentionally not enabled.
  */
 @Composable
 fun CctvCameraScreen() {
@@ -56,6 +66,10 @@ fun CctvCameraScreen() {
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewRequested by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var recording by remember { mutableStateOf<Recording?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
+    var lastSavedPath by remember { mutableStateOf<String?>(null) }
+    var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -80,6 +94,7 @@ fun CctvCameraScreen() {
         var disposed = false
         var boundProvider: ProcessCameraProvider? = null
         var boundPreview: Preview? = null
+        var boundVideoCapture: VideoCapture<Recorder>? = null
 
         if (previewRequested) {
             try {
@@ -91,17 +106,26 @@ fun CctvCameraScreen() {
                             val preview = Preview.Builder().build().also {
                                 it.setSurfaceProvider(previewView.surfaceProvider)
                             }
+                            val recorderUseCase = Recorder.Builder()
+                                .setQualitySelector(QualitySelector.from(Quality.SD))
+                                .build()
+                            val video = VideoCapture.withOutput(recorderUseCase)
+
                             provider.unbindAll()
                             provider.bindToLifecycle(
                                 lifecycleOwner,
                                 CameraSelector.DEFAULT_BACK_CAMERA,
-                                preview
+                                preview,
+                                video
                             )
                             boundProvider = provider
                             boundPreview = preview
+                            boundVideoCapture = video
+                            videoCapture = video
                             cameraError = null
                         } catch (error: Exception) {
                             previewRequested = false
+                            videoCapture = null
                             cameraError = error.localizedMessage
                                 ?: "Kamera tidak dapat dijalankan pada perangkat ini."
                         }
@@ -109,19 +133,72 @@ fun CctvCameraScreen() {
                 }, ContextCompat.getMainExecutor(context))
             } catch (error: Exception) {
                 previewRequested = false
-                cameraError = error.localizedMessage
-                    ?: "Gagal menyiapkan kamera."
+                videoCapture = null
+                cameraError = error.localizedMessage ?: "Gagal menyiapkan kamera."
             }
+        } else {
+            videoCapture = null
         }
 
         onDispose {
             disposed = true
             val provider = boundProvider
             val preview = boundPreview
-            if (provider != null && preview != null) {
-                provider.unbind(preview)
+            val video = boundVideoCapture
+            if (provider != null) {
+                if (preview != null) provider.unbind(preview)
+                if (video != null) provider.unbind(video)
             }
         }
+    }
+
+    fun startRecording() {
+        val capture = videoCapture
+        if (capture == null || isRecording) return
+
+        val moviesDirectory = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+            ?: File(context.filesDir, "Movies")
+        val cctvDirectory = File(moviesDirectory, "e-Tag/CCTV")
+        if (!cctvDirectory.exists() && !cctvDirectory.mkdirs()) {
+            cameraError = "Folder penyimpanan CCTV tidak dapat dibuat."
+            return
+        }
+
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val outputFile = File(cctvDirectory, "CCTV_$timestamp.mp4")
+        val outputOptions = FileOutputOptions.Builder(outputFile).build()
+
+        try {
+            recording = capture.output
+                .prepareRecording(context, outputOptions)
+                .start(ContextCompat.getMainExecutor(context)) { event ->
+                    when (event) {
+                        is VideoRecordEvent.Start -> {
+                            isRecording = true
+                            cameraError = null
+                        }
+                        is VideoRecordEvent.Finalize -> {
+                            isRecording = false
+                            recording = null
+                            if (event.hasError()) {
+                                outputFile.delete()
+                                cameraError = "Rekaman gagal disimpan (kode ${event.error})."
+                            } else {
+                                lastSavedPath = outputFile.absolutePath
+                                cameraError = null
+                            }
+                        }
+                    }
+                }
+        } catch (error: Exception) {
+            recording = null
+            isRecording = false
+            cameraError = error.localizedMessage ?: "Tidak dapat memulai rekaman."
+        }
+    }
+
+    fun stopRecording() {
+        recording?.stop()
     }
 
     Column(
@@ -144,12 +221,12 @@ fun CctvCameraScreen() {
                     style = MaterialTheme.typography.labelLarge
                 )
                 Text(
-                    "Fondasi kamera lokal",
+                    "Kamera lokal & perekaman",
                     color = Color.White,
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    "Tahap ini menguji kamera perangkat. Live streaming jarak jauh belum aktif; koneksi aman WebRTC dan pairing akan dibangun setelah preview lokal lolos uji.",
+                    "Preview dan rekaman tersimpan di penyimpanan khusus aplikasi. Rekaman dibuat tanpa audio; streaming jarak jauh belum aktif.",
                     color = CctvMuted,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -200,8 +277,23 @@ fun CctvCameraScreen() {
             Text("MULAI PREVIEW KAMERA")
         }
 
+        Button(
+            onClick = { if (isRecording) stopRecording() else startRecording() },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (isRecording) CctvRed else CctvCyan,
+                contentColor = if (isRecording) Color.White else Color(0xFF080D18)
+            ),
+            enabled = previewRequested && (videoCapture != null || isRecording)
+        ) {
+            Text(if (isRecording) "HENTIKAN & SIMPAN REKAMAN" else "MULAI REKAM VIDEO")
+        }
+
         OutlinedButton(
-            onClick = { previewRequested = false },
+            onClick = {
+                stopRecording()
+                previewRequested = false
+            },
             modifier = Modifier.fillMaxWidth(),
             enabled = previewRequested
         ) {
@@ -209,11 +301,28 @@ fun CctvCameraScreen() {
         }
 
         Text(
-            if (previewRequested) "Status: kamera lokal aktif • belum tersambung ke monitor"
-            else "Status: kamera lokal berhenti",
-            color = if (previewRequested) CctvCyan else CctvMuted,
+            when {
+                isRecording -> "Status: MEREKAM • audio nonaktif"
+                previewRequested -> "Status: kamera lokal aktif • belum tersambung ke monitor"
+                else -> "Status: kamera lokal berhenti"
+            },
+            color = if (isRecording) CctvRed else if (previewRequested) CctvCyan else CctvMuted,
             style = MaterialTheme.typography.bodySmall
         )
+
+        lastSavedPath?.let {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = CctvPanel,
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("REKAMAN TERAKHIR TERSIMPAN", color = CctvCyan, style = MaterialTheme.typography.labelMedium)
+                    Text(File(it).name, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    Text("Lokasi: Movies/e-Tag/CCTV (penyimpanan aplikasi)", color = CctvMuted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
 
         cameraError?.let {
             Text(it, color = Color(0xFFFF8A80), style = MaterialTheme.typography.bodySmall)
@@ -221,7 +330,7 @@ fun CctvCameraScreen() {
 
         Spacer(Modifier.height(4.dp))
         Text(
-            "Catatan: jangan tinggalkan kamera aktif tanpa memastikan izin, indikator Android, dan kondisi perangkat. Mode 24 jam memerlukan layanan foreground kamera yang sesuai aturan Android.",
+            "Kamera hanya berjalan setelah dimulai dari layar ini. Belum ada operasi kamera tersembunyi atau streaming latar belakang. Mode pemantauan jarak jauh memerlukan layanan foreground kamera dan pairing aman.",
             color = CctvMuted,
             style = MaterialTheme.typography.bodySmall
         )
