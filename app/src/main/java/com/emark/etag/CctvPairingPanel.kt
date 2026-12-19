@@ -197,7 +197,11 @@ fun CctvPairingPanel() {
                     }
                 }
             }
-            if (pairedCameras.isNotEmpty()) {\n                CctvViewerPanel(cameras = pairedCameras.toList())\n            }\n\n            Text(status, color = PairingPanelMuted, fontSize = 12.sp)
+            if (pairedCameras.isNotEmpty()) {
+                CctvViewerPanel(cameras = pairedCameras.toList())
+            }
+
+            Text(status, color = PairingPanelMuted, fontSize = 12.sp)
         }
     }
 }
