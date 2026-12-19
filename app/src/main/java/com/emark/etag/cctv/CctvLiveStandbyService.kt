@@ -1,0 +1,167 @@
+package com.emark.etag.cctv
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import com.emark.etag.MainActivity
+import com.emark.etag.R
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.launch
+
+/**
+ * Explicitly enabled, video-only remote CCTV standby.
+ * Unlike CctvCameraService this service never creates a local recording.
+ */
+class CctvLiveStandbyService : LifecycleService() {
+    private val signaling by lazy { CctvSignalingRepository() }
+    private var requestListener: ListenerRegistration? = null
+    private var activeRequestId: String? = null
+    private var activeCall: CctvCallController? = null
+    private var stopped = false
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        if (intent?.action == ACTION_STOP) {
+            stopStandby()
+            return START_NOT_STICKY
+        }
+
+        try {
+            val type = if (Build.VERSION.SDK_INT >= 29) {
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            } else 0
+            ServiceCompat.startForeground(this, NOTIFICATION_ID,
+                notification("Mengaktifkan CCTV remote…"), type)
+        } catch (error: Exception) {
+            updateNotification("CCTV remote tidak dapat diaktifkan: ${error.localizedMessage ?: "izin kamera ditolak"}")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
+        if (requestListener == null) startStandby(startId)
+        return START_NOT_STICKY
+    }
+
+    private fun startStandby(startId: Int) {
+        lifecycleScope.launch {
+            try {
+                PairingRepository().ensureSignedIn()
+                if (stopped) return@launch
+                requestListener = signaling.observeRequestsForCamera { requests ->
+                    if (stopped || activeCall != null) return@observeRequestsForCamera
+                    val request = requests.firstOrNull() ?: return@observeRequestsForCamera
+                    if (request.id == activeRequestId) return@observeRequestsForCamera
+                    activeRequestId = request.id
+                    updateNotification("Permintaan viewer diterima • menyiapkan video…")
+                    val call = CctvCallController(
+                        context = this@CctvLiveStandbyService,
+                        repository = signaling,
+                        scope = lifecycleScope,
+                        onStatus = ::updateNotification,
+                        onRemoteVideoTrack = { },
+                        onError = { message ->
+                            updateNotification("Koneksi CCTV gagal: $message")
+                            activeCall?.close(closeRemoteSession = true)
+                            activeCall = null
+                            activeRequestId = null
+                        }
+                    )
+                    activeCall = call
+                    call.startAsCamera(request.viewerUid) { sessionId ->
+                        lifecycleScope.launch {
+                            runCatching {
+                                signaling.attachSessionToRequest(request.id, sessionId)
+                            }.onSuccess {
+                                updateNotification("CCTV remote siap • menunggu viewer")
+                            }.onFailure { error ->
+                                updateNotification("Permintaan CCTV gagal: ${error.localizedMessage ?: "kesalahan"}")
+                                call.close(closeRemoteSession = true)
+                                if (activeCall === call) activeCall = null
+                                activeRequestId = null
+                            }
+                        }
+                    }
+                }
+                updateNotification("CCTV remote aktif • menunggu permintaan viewer")
+            } catch (error: Exception) {
+                updateNotification("CCTV remote gagal aktif: ${error.localizedMessage ?: "kesalahan"}")
+                stopSelf(startId)
+            }
+        }
+    }
+
+    private fun stopStandby() {
+        if (stopped) return
+        stopped = true
+        requestListener?.remove()
+        requestListener = null
+        activeCall?.close(closeRemoteSession = true)
+        activeCall = null
+        activeRequestId = null
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun updateNotification(message: String) {
+        getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(message))
+    }
+
+    private fun notification(message: String): Notification {
+        val stop = PendingIntent.getService(this, 0,
+            Intent(this, CctvLiveStandbyService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
+            PendingIntent.getActivity(this, 1, it,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.presence_video_online)
+            .setContentTitle("e-Tag • CCTV Remote")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(open)
+            .addAction(android.R.drawable.ic_media_pause, "Hentikan", stop)
+            .build()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java) ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(CHANNEL_ID, "CCTV Remote", NotificationManager.IMPORTANCE_LOW))
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        stopped = true
+        requestListener?.remove()
+        requestListener = null
+        activeCall?.close(closeRemoteSession = true)
+        activeCall = null
+        super.onDestroy()
+    }
+
+    companion object {
+        const val CHANNEL_ID = "etag_cctv_remote"
+        const val NOTIFICATION_ID = 4210
+        const val ACTION_STOP = "com.emark.etag.action.STOP_CCTV_REMOTE"
+    }
+}
