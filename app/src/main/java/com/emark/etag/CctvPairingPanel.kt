@@ -44,7 +44,9 @@ fun CctvPairingPanel() {
     var enteredToken by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Pairing belum dimulai.") }
     var busy by remember { mutableStateOf(false) }
-    var listener by remember { mutableStateOf<ListenerRegistration?>(null) }\n    var pairedListener by remember { mutableStateOf<ListenerRegistration?>(null) }\n    val pairedDevices = remember { mutableStateListOf<PairingRepository.PairedDevice>() }
+    var listener by remember { mutableStateOf<ListenerRegistration?>(null) }
+    var pairedListener by remember { mutableStateOf<ListenerRegistration?>(null) }
+    val pairedDevices = remember { mutableStateListOf<PairingRepository.PairedDevice>() }
     val requests = remember { mutableStateListOf<PairingRepository.PairingRequest>() }
 
     LaunchedEffect(Unit) {
