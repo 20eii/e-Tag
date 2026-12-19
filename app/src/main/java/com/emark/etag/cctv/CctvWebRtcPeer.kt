@@ -112,6 +112,8 @@ class CctvWebRtcPeer(
         }, SessionDescription(type, sdp))
     }
 
+    fun rendererEglContext(): EglBase.Context = egl.eglBaseContext
+
     fun addRemoteIceCandidate(candidate: WebRtcIceCandidate): Boolean = peer.addIceCandidate(candidate)
 
     fun close() {
