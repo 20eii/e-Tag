@@ -581,17 +581,8 @@ fun CctvCameraScreen() {
                         )
                         androidx.compose.foundation.layout.Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            OutlinedButton(
-                                onClick = { selectedVideo = video },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    if (selectedVideo == video) "▶ PUTAR" else "PUTAR",
-                                    color = if (selectedVideo == video) CctvCyan else Color.White
-                                )
-                            }
                             OutlinedButton(onClick = {
                                 pendingExportFile = video
                                 exportVideoLauncher.launch(video.name)
