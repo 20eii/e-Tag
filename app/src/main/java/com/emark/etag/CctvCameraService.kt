@@ -53,7 +53,7 @@ class CctvCameraService : LifecycleService() {
         }
 
         try {
-            val type = if (Build.VERSION.SDK_INT >= 30) {
+            val type = if (Build.VERSION.SDK_INT >= 29) {
                 android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             } else 0
             ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification("Menyiapkan kamera CCTV…"), type)
