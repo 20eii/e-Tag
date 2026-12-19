@@ -117,7 +117,15 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
                                                             scope = scope,
                                                             onStatus = { status = it },
                                                             onRemoteVideoTrack = { remoteTrack = it },
-                                                            onError = { error -> status = "CCTV gagal: $error"; busy = false }
+                                                            onError = { error ->
+                                                                requestListener?.remove()
+                                                                requestListener = null
+                                                                call = null
+                                                                remoteTrack = null
+                                                                requestId = null
+                                                                busy = false
+                                                                status = "CCTV gagal: $error"
+                                                            }
                                                         )
                                                         call = controller
                                                         controller.joinAsViewer(sessionId)
