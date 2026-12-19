@@ -102,5 +102,27 @@ service cloud.firestore {
       allow delete: if request.auth != null
         && resource.data.ownerUid == request.auth.uid;
     }
+    match /cctv_pairs/{pairId} {
+      allow get, list: if request.auth != null
+        && (resource.data.ownerUid == request.auth.uid
+          || resource.data.viewerUid == request.auth.uid);
+
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasAll(['ownerUid', 'viewerUid', 'pairingId', 'status', 'pairedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid', 'viewerUid', 'pairingId', 'status', 'pairedAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.viewerUid is string
+        && request.resource.data.viewerUid != request.auth.uid
+        && pairId == request.auth.uid + '_' + request.resource.data.viewerUid
+        && request.resource.data.status == 'active'
+        && request.resource.data.pairedAt == request.time
+        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.viewerUid == request.resource.data.viewerUid
+        && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.status == 'approved';
+
+      allow update: if false;
+      allow delete: if request.auth != null
+        && resource.data.ownerUid == request.auth.uid;
+    }
   }
 }
