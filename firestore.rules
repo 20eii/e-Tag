@@ -87,6 +87,44 @@ service cloud.firestore {
       allow delete: if request.auth != null && resource.data.ownerUid == request.auth.uid;
     }
 
+    // Explicit viewer requests to wake an already user-enabled camera standby service.
+    match /cctv_requests/{requestId} {
+      function activePair(owner, viewer) {
+        return exists(/databases/$(database)/documents/cctv_pairs/$(owner + '_' + viewer))
+          && get(/databases/$(database)/documents/cctv_pairs/$(owner + '_' + viewer)).data.status == 'active';
+      }
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasAll(['ownerUid','viewerUid','status','sessionId','createdAt','expiresAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid','viewerUid','status','sessionId','createdAt','expiresAt'])
+        && request.resource.data.viewerUid == request.auth.uid
+        && request.resource.data.ownerUid is string
+        && request.resource.data.ownerUid != request.auth.uid
+        && activePair(request.resource.data.ownerUid, request.auth.uid)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.sessionId == null
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(2, 'm');
+      allow get: if request.auth != null
+        && (resource.data.ownerUid == request.auth.uid || resource.data.viewerUid == request.auth.uid);
+      allow list: if request.auth != null && resource.data.ownerUid == request.auth.uid;
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.ownerUid
+        && resource.data.status == 'pending'
+        && resource.data.expiresAt > request.time
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.viewerUid == resource.data.viewerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.expiresAt == resource.data.expiresAt
+        && request.resource.data.status == 'accepted'
+        && request.resource.data.sessionId is string
+        && request.resource.data.sessionId.size() > 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','sessionId']);
+      allow delete: if request.auth != null
+        && (resource.data.ownerUid == request.auth.uid || resource.data.viewerUid == request.auth.uid);
+    }
+
     // WebRTC signaling only. Media packets never enter Firestore.
     match /cctv_sessions/{sessionId} {
       function isParticipant() {
