@@ -42,5 +42,61 @@ service cloud.firestore {
         && request.resource.data.updatedAt is timestamp
         && request.resource.data.updatedAt == request.time;
     }
+    // CCTV pairing uses a 256-bit random token; only its SHA-256 digest is the document ID.
+    // A viewer may request pairing, but only the camera owner can approve access.
+    match /cctv_pairing/{pairingId} {
+      allow get: if request.auth != null
+        && pairingId.matches('^[0-9a-f]{64}$')
+        && (
+          resource.data.ownerUid == request.auth.uid
+          || resource.data.viewerUid == request.auth.uid
+          || (resource.data.status == 'pending' && resource.data.expiresAt > request.time)
+        );
+
+      allow list: if request.auth != null
+        && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if request.auth != null
+        && pairingId.matches('^[0-9a-f]{64}$')
+        && request.resource.data.keys().hasOnly([
+          'ownerUid', 'status', 'expiresAt', 'createdAt',
+          'viewerUid', 'requestedAt', 'approvedAt'
+        ])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(5, 'm')
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.viewerUid == null
+        && request.resource.data.requestedAt == null
+        && request.resource.data.approvedAt == null;
+
+      // Viewer can move a valid, unused code to requested exactly once.
+      allow update: if request.auth != null && (
+        (resource.data.status == 'pending'
+          && resource.data.expiresAt > request.time
+          && request.resource.data.status == 'requested'
+          && request.resource.data.viewerUid == request.auth.uid
+          && request.resource.data.requestedAt == request.time
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.expiresAt == resource.data.expiresAt
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.approvedAt == null)
+        ||
+        (resource.data.ownerUid == request.auth.uid
+          && resource.data.status == 'requested'
+          && request.resource.data.status == 'approved'
+          && request.resource.data.viewerUid == resource.data.viewerUid
+          && request.resource.data.approvedAt == request.time
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.expiresAt == resource.data.expiresAt
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.requestedAt == resource.data.requestedAt)
+      );
+
+      allow delete: if request.auth != null
+        && resource.data.ownerUid == request.auth.uid;
+    }
   }
 }
