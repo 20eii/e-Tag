@@ -30,6 +30,11 @@ class RadarDistanceMapperTest {
     }
 
     @Test
+    fun oneMeterCalibrationUsesMinusSixtyDbm() {
+        assertEquals(1.0f, RadarDistanceMapper.map(-60).estimatedMeters!!)
+    }
+
+    @Test
     fun clampsEstimatedDistanceToDisplayRange() {
         val close = RadarDistanceMapper.map(-25)
         val far = RadarDistanceMapper.map(-110)
@@ -38,11 +43,28 @@ class RadarDistanceMapperTest {
     }
 
     @Test
-    fun smootherUsesFirstSampleThenExponentialAverage() {
-        val smoother = RssiSmoother(alpha = 0.5)
+    fun smootherUsesMedianToRejectSingleRssiSpike() {
+        val smoother = RssiSmoother(alpha = 1.0, windowSize = 3)
         assertEquals(-60, smoother.update(-60))
-        assertEquals(-70, smoother.update(-80))
-        smoother.reset()
+        assertEquals(-60, smoother.update(-78))
+        assertEquals(-60, smoother.update(-61))
+        assertEquals(-61, smoother.update(-62))
+    }
+
+    @Test
+    fun smootherAppliesEmaAfterMedian() {
+        val smoother = RssiSmoother(alpha = 0.5, windowSize = 3)
+        assertEquals(-60, smoother.update(-60))
+        assertEquals(-60, smoother.update(-80))
+        assertEquals(-60, smoother.update(-61))
+        assertEquals(-61, smoother.update(-62))
+    }
+
+    @Test
+    fun zeroRssiResetsSmootherHistory() {
+        val smoother = RssiSmoother(windowSize = 3)
+        smoother.update(-60)
+        assertEquals(0, smoother.update(0))
         assertEquals(-80, smoother.update(-80))
     }
 
