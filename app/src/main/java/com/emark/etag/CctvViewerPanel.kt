@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.emark.etag.cctv.CctvCallController
 import com.emark.etag.cctv.CctvSignalingRepository
@@ -41,6 +42,9 @@ private val ViewerPanelMuted = Color(0xFF91A0B8)
 @Composable
 fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCamera>) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val egl = remember { EglBase.create() }
+    var renderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
     val signaling = remember { CctvSignalingRepository() }
     var requestId by remember { mutableStateOf<String?>(null) }
     var requestListener by remember { mutableStateOf<com.google.firebase.firestore.ListenerRegistration?>(null) }
@@ -107,7 +111,7 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
                                                     val sessionId = request.sessionId
                                                     if (sessionId != null && call == null) {
                                                         val controller = CctvCallController(
-                                                            context = androidx.compose.ui.platform.LocalContext.current,
+                                                            context = context,
                                                             repository = signaling,
                                                             scope = scope,
                                                             onStatus = { status = it },
@@ -159,7 +163,7 @@ fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCa
                 }
                 DisposableEffect(egl) { onDispose { renderer?.release(); egl.release() } }
             }
-            Text(status, color = ViewerPanelMuted, fontSize = 12.sp)
+            DisposableEffect(egl) { onDispose { renderer?.release(); egl.release() } }\n            Text(status, color = ViewerPanelMuted, fontSize = 12.sp)
             if (requestId != null || call != null) {
                 OutlinedButton(onClick = { stopViewer() }, modifier = Modifier.fillMaxWidth()) {
                     Text("HENTIKAN LIHAT CCTV")
