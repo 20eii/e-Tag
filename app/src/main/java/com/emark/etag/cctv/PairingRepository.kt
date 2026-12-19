@@ -92,6 +92,7 @@ class PairingRepository(
         batch.set(pairDocument, mapOf(
             "ownerUid" to ownerUid,
             "viewerUid" to viewerUid,
+            "pairingId" to pairingId,
             "status" to PAIR_ACTIVE,
             "pairedAt" to FieldValue.serverTimestamp()
         ))
