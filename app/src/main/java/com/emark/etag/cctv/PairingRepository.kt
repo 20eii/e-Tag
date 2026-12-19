@@ -23,7 +23,8 @@ class PairingRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
     data class PairingCode(val token: String, val expiresAtMillis: Long)
-    data class PairingRequest(val pairingId: String, val viewerUid: String, val requestedAtMillis: Long?)\n    data class PairedDevice(val viewerUid: String, val pairedAtMillis: Long?)
+    data class PairingRequest(val pairingId: String, val viewerUid: String, val requestedAtMillis: Long?)
+    data class PairedDevice(val viewerUid: String, val pairedAtMillis: Long?)
 
     private val collection get() = firestore.collection(COLLECTION)
 
@@ -69,7 +70,6 @@ class PairingRepository(
             mapOf(
                 "status" to STATUS_REQUESTED,
                 "viewerUid" to viewerUid,
-            "pairingId" to pairingId,
                 "requestedAt" to FieldValue.serverTimestamp()
             )
         ).awaitResult()
@@ -160,11 +160,14 @@ class PairingRepository(
         .joinToString("") { "%02x".format(it) }
 
     private companion object {
-        const val COLLECTION = "cctv_pairing"\n        const val PAIRS_COLLECTION = "cctv_pairs"
+        const val COLLECTION = "cctv_pairing"
+        const val PAIRS_COLLECTION = "cctv_pairs"
         const val CODE_TTL_MINUTES = 5L
         const val STATUS_PENDING = "pending"
         const val STATUS_REQUESTED = "requested"
-        const val STATUS_APPROVED = "approved"\n        const val STATUS_REJECTED = "rejected"\n        const val PAIR_ACTIVE = "active"
+        const val STATUS_APPROVED = "approved"
+        const val STATUS_REJECTED = "rejected"
+        const val PAIR_ACTIVE = "active"
     }
 }
 
