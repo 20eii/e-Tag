@@ -44,13 +44,13 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
-    // CameraX local camera preview foundation
+    // CameraX local preview and silent local video recording foundation.
     val cameraXVersion = "1.4.1"
     implementation("androidx.camera:camera-core:$cameraXVersion")
     implementation("androidx.camera:camera-camera2:$cameraXVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
     implementation("androidx.camera:camera-view:$cameraXVersion")
-    // CameraX exposes ListenableFuture in its public API.
+    implementation("androidx.camera:camera-video:$cameraXVersion")
     implementation("com.google.guava:guava:33.3.1-android")
 
     implementation("androidx.compose.ui:ui")
