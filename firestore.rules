@@ -86,8 +86,6 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if request.auth != null && resource.data.ownerUid == request.auth.uid;
     }
-  }
-}
 
     // WebRTC signaling only. Media packets never enter Firestore.
     match /cctv_sessions/{sessionId} {
