@@ -21,7 +21,8 @@ class CctvCallController(
     private val scope: CoroutineScope,
     private val onStatus: (String) -> Unit,
     private val onRemoteVideoTrack: (VideoTrack) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val onSessionEnded: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private var peer: CctvWebRtcPeer? = null
@@ -46,7 +47,15 @@ class CctvCallController(
                     addCandidate(candidate)
                 }
                 sessionListener = repository.observeSession(id) { session ->
-                    val answer = session?.answerSdp ?: return@observeSession
+                    if (session == null || session.status == "closed") {
+                        if (!closed) {
+                            onStatus("Sesi CCTV ditutup oleh perangkat viewer.")
+                            close(closeRemoteSession = false)
+                            onSessionEnded()
+                        }
+                        return@observeSession
+                    }
+                    val answer = session.answerSdp ?: return@observeSession
                     if (session.status == "answer_ready" && !remoteDescriptionApplied) {
                         remoteDescriptionApplied = true
                         peer?.setRemoteDescription(isOffer = false, sdp = answer) {
@@ -82,7 +91,15 @@ class CctvCallController(
                     addCandidate(candidate)
                 }
                 sessionListener = repository.observeSession(id) { updated ->
-                    val offer = updated?.offerSdp ?: return@observeSession
+                    if (updated == null || updated.status == "closed") {
+                        if (!closed) {
+                            onStatus("Sesi CCTV telah berakhir.")
+                            close(closeRemoteSession = false)
+                            onSessionEnded()
+                        }
+                        return@observeSession
+                    }
+                    val offer = updated.offerSdp ?: return@observeSession
                     if (updated.status == "offer_ready" && !remoteDescriptionApplied) {
                         remoteDescriptionApplied = true
                         peer?.setRemoteDescription(isOffer = true, sdp = offer) {
