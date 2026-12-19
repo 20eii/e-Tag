@@ -21,6 +21,15 @@ android {
         compose = true
     }
 
+    // Match eMARK's APK layout: keep DEX entries uncompressed inside the APK
+    // so the GitHub Actions artifact ZIP can compress the APK payload efficiently.
+    // This affects APK packaging only; it does not change runtime code or minSdk.
+    packaging {
+        dex {
+            useLegacyPackaging = false
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
