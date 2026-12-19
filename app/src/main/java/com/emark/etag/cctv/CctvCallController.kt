@@ -173,7 +173,7 @@ class CctvCallController(
 
     private fun fail(error: Throwable) {
         onError(error.localizedMessage ?: error.javaClass.simpleName)
-        close(closeRemoteSession = false)
+        close(closeRemoteSession = true)
     }
 
     private fun stateLabel(state: PeerConnection.IceConnectionState): String = when (state) {
