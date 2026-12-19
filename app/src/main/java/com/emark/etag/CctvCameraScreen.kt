@@ -5,6 +5,10 @@ import android.content.pm.PackageManager
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.provider.MediaStore
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -39,6 +43,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
@@ -145,6 +150,59 @@ fun CctvCameraScreen() {
         val moviesDirectory = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
             ?: File(context.filesDir, "Movies")
         return File(moviesDirectory, "e-Tag/CCTV")
+    }
+
+    fun captureCurrentVideoFrame() {
+        val video = selectedVideo ?: return
+        val captureTimeMs = videoPosition.toLong().coerceAtLeast(0L)
+        exportScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(video.absolutePath)
+                        val frame = retriever.getFrameAtTime(
+                            captureTimeMs * 1000L,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                        ) ?: error("Frame video tidak dapat dibaca.")
+                        val values = ContentValues().apply {
+                            put(MediaStore.Images.Media.DISPLAY_NAME,
+                                "eTag_CCTV_${SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())}.jpg")
+                            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                            put(MediaStore.Images.Media.RELATIVE_PATH,
+                                "${Environment.DIRECTORY_PICTURES}/e-Tag CCTV")
+                            put(MediaStore.Images.Media.IS_PENDING, 1)
+                        }
+                        val uri = context.contentResolver.insert(
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+                        ) ?: error("Gallery tidak menerima file gambar.")
+                        try {
+                            context.contentResolver.openOutputStream(uri)?.use { output ->
+                                if (!frame.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
+                                    error("Gagal menulis gambar.")
+                                }
+                            } ?: error("Tidak dapat membuka file gambar.")
+                            values.clear()
+                            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                            context.contentResolver.update(uri, values, null, null)
+                            uri
+                        } catch (error: Exception) {
+                            context.contentResolver.delete(uri, null, null)
+                            throw error
+                        } finally {
+                            frame.recycle()
+                        }
+                    } finally {
+                        retriever.release()
+                    }
+                }
+            }
+            cameraError = if (result.isSuccess) {
+                "Screenshot video tersimpan di Galeri: Pictures/e-Tag CCTV"
+            } else {
+                "Gagal mengambil screenshot: ${result.exceptionOrNull()?.localizedMessage ?: "kesalahan"}"
+            }
+        }
     }
 
     fun refreshSavedVideos() {
@@ -566,8 +624,12 @@ fun CctvCameraScreen() {
                     )
                 } else {
                     selectedVideo?.let { video ->
-                        AndroidView(
-                            factory = { ctx -> VideoView(ctx).apply {
+                        Box(
+                            modifier = Modifier.fillMaxWidth()
+                                .height(if (videoExpanded) 360.dp else 190.dp)
+                        ) {
+                            AndroidView(
+                                factory = { ctx -> VideoView(ctx).apply {
                                 videoPlayer = this
                                 setOnPreparedListener { player ->
                                     player.seekTo(0)
@@ -613,8 +675,21 @@ fun CctvCameraScreen() {
                                     view.setVideoPath(video.absolutePath)
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth().height(if (videoExpanded) 360.dp else 190.dp)
-                        )
+                                modifier = Modifier.fillMaxWidth().height(if (videoExpanded) 360.dp else 190.dp)
+                            )
+                            Surface(
+                                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                                color = CctvPanel.copy(alpha = 0.88f),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { captureCurrentVideoFrame() },
+                                    enabled = videoPrepared
+                                ) {
+                                    Text("📸", fontSize = 18.sp)
+                                }
+                            }
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Slider(
                                 value = videoPosition.coerceIn(0f, videoDuration.coerceAtLeast(1).toFloat()),
