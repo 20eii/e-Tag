@@ -28,12 +28,74 @@ class CctvSignalingRepository(
         val answerSdp: String?
     )
 
+    data class ViewerRequest(
+        val id: String,
+        val ownerUid: String,
+        val viewerUid: String,
+        val status: String,
+        val sessionId: String?
+    )
+
     data class IceCandidate(
         val id: String,
         val sdp: String,
         val sdpMid: String?,
         val sdpMLineIndex: Int
     )
+
+    /** Viewer explicitly asks an online/standby paired camera to open a live session. */
+    suspend fun requestCamera(ownerUid: String): String {
+        val viewerUid = requireUid()
+        require(ownerUid.isNotBlank() && ownerUid != viewerUid) { "Perangkat kamera tidak valid." }
+        val pair = firestore.collection(PAIRS).document("${ownerUid}_${viewerUid}").get().awaitResult()
+        check(pair.exists() && pair.getString("status") == ACTIVE
+            && pair.getString("ownerUid") == ownerUid && pair.getString("viewerUid") == viewerUid) {
+            "Perangkat kamera belum tertaut."
+        }
+        val id = UUID.randomUUID().toString()
+        firestore.collection(REQUESTS).document(id).set(mapOf(
+            "ownerUid" to ownerUid, "viewerUid" to viewerUid, "status" to REQUEST_PENDING,
+            "sessionId" to null, "createdAt" to FieldValue.serverTimestamp(),
+            "expiresAt" to com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + REQUEST_TTL_MS))
+        )).awaitResult()
+        return id
+    }
+
+    /** Camera-side foreground service listens only for requests addressed to its own UID. */
+    fun observeRequestsForCamera(onRequests: (List<ViewerRequest>) -> Unit): ListenerRegistration {
+        val ownerUid = auth.currentUser?.uid ?: error("Login Firebase diperlukan.")
+        return firestore.collection(REQUESTS).whereEqualTo("ownerUid", ownerUid)
+            .whereEqualTo("status", REQUEST_PENDING)
+            .whereGreaterThan("expiresAt", com.google.firebase.Timestamp.now())
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                onRequests(snapshot.documents.mapNotNull { doc ->
+                    val owner = doc.getString("ownerUid") ?: return@mapNotNull null
+                    val viewer = doc.getString("viewerUid") ?: return@mapNotNull null
+                    ViewerRequest(doc.id, owner, viewer, doc.getString("status") ?: REQUEST_PENDING,
+                        doc.getString("sessionId"))
+                })
+            }
+    }
+
+    suspend fun attachSessionToRequest(requestId: String, sessionId: String) {
+        val ownerUid = requireUid()
+        val ref = firestore.collection(REQUESTS).document(requestId)
+        val snap = ref.get().awaitResult()
+        check(snap.exists() && snap.getString("ownerUid") == ownerUid
+            && snap.getString("status") == REQUEST_PENDING) { "Permintaan CCTV sudah tidak aktif." }
+        ref.update(mapOf("status" to REQUEST_ACCEPTED, "sessionId" to sessionId)).awaitResult()
+    }
+
+    fun observeViewerRequest(requestId: String, onChange: (ViewerRequest?) -> Unit): ListenerRegistration {
+        return firestore.collection(REQUESTS).document(requestId).addSnapshotListener { snapshot, error ->
+            if (error != null) return@addSnapshotListener
+            val owner = snapshot?.getString("ownerUid") ?: return@addSnapshotListener onChange(null)
+            val viewer = snapshot.getString("viewerUid") ?: return@addSnapshotListener onChange(null)
+            onChange(ViewerRequest(snapshot.id, owner, viewer, snapshot.getString("status") ?: REQUEST_PENDING,
+                snapshot.getString("sessionId")))
+        }
+    }
 
     suspend fun createCameraSession(viewerUid: String): String {
         val ownerUid = requireUid()
@@ -183,6 +245,10 @@ class CctvSignalingRepository(
     private companion object {
         const val PAIRS = "cctv_pairs"
         const val SESSIONS = "cctv_sessions"
+        const val REQUESTS = "cctv_requests"
+        const val REQUEST_PENDING = "pending"
+        const val REQUEST_ACCEPTED = "accepted"
+        const val REQUEST_TTL_MS = 2L * 60L * 1000L
         const val CAMERA_CANDIDATES = "camera_candidates"
         const val VIEWER_CANDIDATES = "viewer_candidates"
         const val ACTIVE = "active"
