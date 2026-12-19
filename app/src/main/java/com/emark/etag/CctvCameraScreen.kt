@@ -495,6 +495,8 @@ fun CctvCameraScreen() {
             }
         }
 
+        CctvPairingPanel()
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
