@@ -37,5 +37,10 @@
             android:exported="false"
             android:foregroundServiceType="camera"
             android:stopWithTask="false" />
+        <service
+            android:name=".cctv.CctvLiveStandbyService"
+            android:exported="false"
+            android:foregroundServiceType="camera"
+            android:stopWithTask="false" />
     </application>
 </manifest>
