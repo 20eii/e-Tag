@@ -35,7 +35,8 @@ class PairingRepository(
     }
 
     /** Create a short-lived code on the camera phone. Share token only through QR/local display. */
-    suspend fun createPairingCode(): PairingCode {
+    suspend fun createPairingCode(onStage: (String) -> Unit = {}): PairingCode {
+        onStage("AUTH")
         val ownerUid = ensureSignedIn()
         val tokenBytes = ByteArray(32).also(SecureRandom()::nextBytes)
         val token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes)
@@ -50,6 +51,7 @@ class PairingRepository(
             "requestedAt" to null,
             "approvedAt" to null
         )
+        onStage("FIRESTORE")
         collection.document(documentId).set(data).awaitResult()
         return PairingCode(token, expiresAt)
     }
