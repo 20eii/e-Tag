@@ -13,39 +13,59 @@ class TagAdvertiser(context: Context, private val onStatus: (Boolean, String) ->
     private val adapter: BluetoothAdapter? =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
     private var callback: AdvertiseCallback? = null
-    val isSupported: Boolean get() = adapter?.bluetoothLeAdvertiser != null
+
+    val isSupported: Boolean
+        get() = runCatching { adapter?.bluetoothLeAdvertiser != null }.getOrDefault(false)
 
     @Suppress("MissingPermission")
     fun start(): Boolean {
-        val bt = adapter ?: run { onStatus(false, "Bluetooth tidak tersedia."); return false }
-        if (!bt.isEnabled) { onStatus(false, "Nyalakan Bluetooth terlebih dahulu."); return false }
-        if (!isSupported) { onStatus(false, "Perangkat tidak mendukung BLE advertising."); return false }
-        if (callback != null) { onStatus(true, "Tag sudah aktif."); return true }
-
-        val advertiser = bt.bluetoothLeAdvertiser
-            ?: run { onStatus(false, "BLE advertiser tidak tersedia."); return false }
-        val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
-            .setConnectable(false)
-            .setTimeout(0)
-            .build()
-        val data = AdvertiseData.Builder()
-            .setIncludeDeviceName(false)
-            .addServiceUuid(ParcelUuid(BleContract.SERVICE_UUID))
-            .addManufacturerData(BleContract.MANUFACTURER_ID, byteArrayOf(BleContract.PROTOCOL_VERSION))
-            .build()
-        val newCallback = object : AdvertiseCallback() {
-            override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-                onStatus(true, "Perangkat ini aktif sebagai Tag.")
-            }
-            override fun onStartFailure(errorCode: Int) {
-                callback = null
-                onStatus(false, BleAdvertiseErrorMapper.toUserMessage(errorCode))
-            }
+        if (callback != null) {
+            onStatus(true, "Tag sudah aktif.")
+            return true
         }
-        callback = newCallback
+
         return try {
+            val bt = adapter
+            if (bt == null) {
+                onStatus(false, "Bluetooth tidak tersedia.")
+                return false
+            }
+            if (!bt.isEnabled) {
+                onStatus(false, "Nyalakan Bluetooth terlebih dahulu.")
+                return false
+            }
+
+            val advertiser = bt.bluetoothLeAdvertiser
+            if (advertiser == null) {
+                onStatus(false, "Perangkat tidak mendukung BLE advertising.")
+                return false
+            }
+
+            val settings = AdvertiseSettings.Builder()
+                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+                .setConnectable(false)
+                .setTimeout(0)
+                .build()
+            val data = AdvertiseData.Builder()
+                .setIncludeDeviceName(false)
+                .addServiceUuid(ParcelUuid(BleContract.SERVICE_UUID))
+                .addManufacturerData(
+                    BleContract.MANUFACTURER_ID,
+                    byteArrayOf(BleContract.PROTOCOL_VERSION)
+                )
+                .build()
+            val newCallback = object : AdvertiseCallback() {
+                override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
+                    onStatus(true, "Perangkat ini aktif sebagai Tag.")
+                }
+
+                override fun onStartFailure(errorCode: Int) {
+                    callback = null
+                    onStatus(false, BleAdvertiseErrorMapper.toUserMessage(errorCode))
+                }
+            }
+            callback = newCallback
             advertiser.startAdvertising(settings, data, newCallback)
             true
         } catch (security: SecurityException) {
@@ -63,9 +83,15 @@ class TagAdvertiser(context: Context, private val onStatus: (Boolean, String) ->
     @Suppress("MissingPermission")
     fun stop() {
         val current = callback ?: return
-        try { adapter?.bluetoothLeAdvertiser?.stopAdvertising(current) }
-        catch (_: SecurityException) { }
-        callback = null
-        onStatus(false, "Tag tidak aktif.")
+        try {
+            adapter?.bluetoothLeAdvertiser?.stopAdvertising(current)
+        } catch (security: SecurityException) {
+            Log.w("eTag", "Bluetooth permission revoked while stopping BLE advertising", security)
+        } catch (error: RuntimeException) {
+            Log.w("eTag", "BLE advertise stop failed", error)
+        } finally {
+            callback = null
+            onStatus(false, "Tag tidak aktif.")
+        }
     }
 }
