@@ -1,0 +1,165 @@
+package com.emark.etag.cctv
+
+import android.content.Context
+import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.webrtc.IceCandidate as WebRtcIceCandidate
+import org.webrtc.PeerConnection
+import org.webrtc.VideoTrack
+import java.util.UUID
+
+/**
+ * Coordinates the SDP/ICE exchange for one explicitly initiated CCTV call.
+ * The supplied scope must be owned by the foreground service (camera role)
+ * or the viewer screen lifecycle (viewer role).
+ */
+class CctvCallController(
+    context: Context,
+    private val repository: CctvSignalingRepository,
+    private val scope: CoroutineScope,
+    private val onStatus: (String) -> Unit,
+    private val onRemoteVideoTrack: (VideoTrack) -> Unit,
+    private val onError: (String) -> Unit
+) {
+    private val appContext = context.applicationContext
+    private var peer: CctvWebRtcPeer? = null
+    private var sessionListener: ListenerRegistration? = null
+    private var candidateListener: ListenerRegistration? = null
+    private var sessionId: String? = null
+    private var remoteDescriptionApplied = false
+    private var answerPublished = false
+    private var closed = false
+
+    /** Called only after the camera owner explicitly enables CCTV for this viewer. */
+    fun startAsCamera(viewerUid: String, onSessionReady: (String) -> Unit) {
+        if (closed || peer != null) return
+        scope.launch {
+            runCatching {
+                val id = repository.createCameraSession(viewerUid)
+                sessionId = id
+                peer = createPeer(capture = true)
+                candidateListener = repository.observeIceCandidates(id, fromCamera = true) { candidate ->
+                    addCandidate(candidate)
+                }
+                sessionListener = repository.observeSession(id) { session ->
+                    val answer = session?.answerSdp ?: return@observeSession
+                    if (session.status == "answer_ready" && !remoteDescriptionApplied) {
+                        remoteDescriptionApplied = true
+                        peer?.setRemoteDescription(isOffer = false, sdp = answer) {
+                            onStatus("Jawaban viewer diterima. Menghubungkan video…")
+                        }
+                    }
+                }
+                peer?.createOffer { sdp ->
+                    scope.launch {
+                        runCatching { repository.publishOffer(id, sdp) }
+                            .onSuccess {
+                                onStatus("Menunggu viewer menerima CCTV…")
+                                onSessionReady(id)
+                            }
+                            .onFailure { fail(it) }
+                    }
+                }
+            }.onFailure { fail(it) }
+        }
+    }
+
+    /** Called when the viewer explicitly taps Lihat CCTV for a discovered session. */
+    fun joinAsViewer(id: String) {
+        if (closed || peer != null) return
+        scope.launch {
+            runCatching {
+                val session = repository.joinCameraSession(id)
+                sessionId = session.id
+                peer = createPeer(capture = false)
+                candidateListener = repository.observeIceCandidates(id, fromCamera = false) { candidate ->
+                    addCandidate(candidate)
+                }
+                sessionListener = repository.observeSession(id) { updated ->
+                    val offer = updated?.offerSdp ?: return@observeSession
+                    if (updated.status == "offer_ready" && !remoteDescriptionApplied) {
+                        remoteDescriptionApplied = true
+                        peer?.setRemoteDescription(isOffer = true, sdp = offer) {
+                            if (answerPublished) return@setRemoteDescription
+                            answerPublished = true
+                            peer?.createAnswer { answer ->
+                                scope.launch {
+                                    runCatching { repository.publishAnswer(id, answer) }
+                                        .onSuccess { onStatus("Jawaban terkirim. Menunggu video CCTV…") }
+                                        .onFailure { fail(it) }
+                                }
+                            }
+                        }
+                    }
+                }
+                onStatus("Sesi ditemukan. Menyiapkan koneksi video…")
+            }.onFailure { fail(it) }
+        }
+    }
+
+    fun close(closeRemoteSession: Boolean = false) {
+        if (closed) return
+        closed = true
+        sessionListener?.remove()
+        candidateListener?.remove()
+        sessionListener = null
+        candidateListener = null
+        peer?.close()
+        peer = null
+        if (closeRemoteSession) {
+            sessionId?.let { id -> scope.launch { runCatching { repository.closeSession(id) } } }
+        }
+        sessionId = null
+    }
+
+    private fun createPeer(capture: Boolean) = CctvWebRtcPeer(
+        context = appContext,
+        captureLocalVideo = capture,
+        onLocalIceCandidate = { candidate -> publishCandidate(candidate, capture) },
+        onRemoteVideoTrack = onRemoteVideoTrack,
+        onConnectionState = { state -> onStatus(stateLabel(state)) },
+        onError = onError
+    )
+
+    private fun publishCandidate(candidate: WebRtcIceCandidate, fromCamera: Boolean) {
+        val id = sessionId ?: return
+        scope.launch {
+            runCatching {
+                repository.addIceCandidate(
+                    id,
+                    fromCamera,
+                    CctvSignalingRepository.IceCandidate(
+                        UUID.randomUUID().toString(),
+                        candidate.sdp,
+                        candidate.sdpMid,
+                        candidate.sdpMLineIndex
+                    )
+                )
+            }.onFailure { fail(it) }
+        }
+    }
+
+    private fun addCandidate(candidate: CctvSignalingRepository.IceCandidate) {
+        val remote = peer ?: return
+        val accepted = remote.addRemoteIceCandidate(
+            WebRtcIceCandidate(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp)
+        )
+        if (!accepted) onStatus("Kandidat jaringan belum diterima; mencoba negosiasi ulang saat koneksi berubah.")
+    }
+
+    private fun fail(error: Throwable) {
+        onError(error.localizedMessage ?: error.javaClass.simpleName)
+        close(closeRemoteSession = false)
+    }
+
+    private fun stateLabel(state: PeerConnection.IceConnectionState): String = when (state) {
+        PeerConnection.IceConnectionState.NEW -> "Menyiapkan koneksi CCTV…"
+        PeerConnection.IceConnectionState.CHECKING -> "Memeriksa jalur jaringan…"
+        PeerConnection.IceConnectionState.CONNECTED,
+        PeerConnection.IceConnectionState.COMPLETED -> "CCTV TERHUBUNG"
+        PeerConnection.IceConnectionState.DISCONNECTED -> "Koneksi terputus. Menunggu jaringan…"
+        PeerConnection.IceConnectionState.FAILED -> "Koneksi gagal. Perlu mencoba ulang."
+        PeerConnection.IceConnectionState.CLOSED -> "Koneksi CCTV ditutup."
+    }
+}
