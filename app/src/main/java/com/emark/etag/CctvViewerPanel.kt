@@ -1,0 +1,170 @@
+package com.emark.etag
+
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.emark.etag.cctv.CctvCallController
+import com.emark.etag.cctv.CctvSignalingRepository
+import kotlinx.coroutines.launch
+import org.webrtc.EglBase
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoTrack
+
+private val ViewerPanelBg = Color(0xFF0B1422)
+private val ViewerPanelAccent = Color(0xFF45D6E8)
+private val ViewerPanelMuted = Color(0xFF91A0B8)
+
+/** Viewer-side remote CCTV flow. It never requests camera or microphone permission. */
+@Composable
+fun CctvViewerPanel(cameras: List<com.emark.etag.cctv.PairingRepository.PairedCamera>) {
+    val scope = rememberCoroutineScope()
+    val signaling = remember { CctvSignalingRepository() }
+    var requestId by remember { mutableStateOf<String?>(null) }
+    var requestListener by remember { mutableStateOf<com.google.firebase.firestore.ListenerRegistration?>(null) }
+    var call by remember { mutableStateOf<CctvCallController?>(null) }
+    var remoteTrack by remember { mutableStateOf<VideoTrack?>(null) }
+    var status by remember { mutableStateOf("Pilih HP kamera tertaut, lalu tekan Lihat CCTV.") }
+    var busy by remember { mutableStateOf(false) }
+
+    fun stopViewer() {
+        requestListener?.remove()
+        requestListener = null
+        call?.close(closeRemoteSession = true)
+        call = null
+        remoteTrack = null
+        requestId = null
+        busy = false
+        status = "Koneksi CCTV ditutup."
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            requestListener?.remove()
+            call?.close(closeRemoteSession = true)
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = ViewerPanelBg,
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Text("REMOTE CCTV • VIEWER", color = ViewerPanelAccent, fontSize = 12.sp)
+            cameras.forEach { camera ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("HP kamera: ${camera.ownerUid.take(12)}…", color = Color.White, fontSize = 12.sp)
+                        Text("Perangkat tertaut", color = ViewerPanelMuted, fontSize = 11.sp)
+                    }
+                    Button(
+                        enabled = !busy && call == null,
+                        onClick = {
+                            busy = true
+                            status = "Mengirim permintaan ke HP kamera…"
+                            scope.launch {
+                                runCatching { signaling.requestCamera(camera.ownerUid) }
+                                    .onSuccess { id ->
+                                        requestId = id
+                                        requestListener = signaling.observeViewerRequest(id) { request ->
+                                            if (request == null) {
+                                                status = "Permintaan CCTV tidak ditemukan atau sudah berakhir."
+                                                busy = false
+                                                return@observeViewerRequest
+                                            }
+                                            when (request.status) {
+                                                "pending" -> status = "Menunggu HP kamera menerima permintaan…"
+                                                "accepted" -> {
+                                                    val sessionId = request.sessionId
+                                                    if (sessionId != null && call == null) {
+                                                        val controller = CctvCallController(
+                                                            context = androidx.compose.ui.platform.LocalContext.current,
+                                                            repository = signaling,
+                                                            scope = scope,
+                                                            onStatus = { status = it },
+                                                            onRemoteVideoTrack = { remoteTrack = it },
+                                                            onError = { error -> status = "CCTV gagal: $error"; busy = false }
+                                                        )
+                                                        call = controller
+                                                        controller.joinAsViewer(sessionId)
+                                                        status = "Permintaan diterima. Menghubungkan video…"
+                                                    }
+                                                }
+                                                "declined", "expired", "cancelled" -> {
+                                                    status = "Permintaan CCTV ditolak atau kedaluwarsa."
+                                                    busy = false
+                                                }
+                                            }
+                                        }
+                                        status = "Permintaan terkirim. Menunggu respons…"
+                                    }
+                                    .onFailure {
+                                        status = "Gagal meminta CCTV: ${it.localizedMessage ?: "Firebase error"}"
+                                        busy = false
+                                    }
+                            }
+                        }
+                    ) { Text("LIHAT CCTV") }
+                }
+            }
+            if (remoteTrack != null) {
+                val egl = remember { EglBase.create() }
+                var renderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth().height(220.dp),
+                    factory = { context: Context ->
+                        SurfaceViewRenderer(context).apply {
+                            init(egl.eglBaseContext, null)
+                            setEnableHardwareScaler(true)
+                            setMirror(false)
+                            renderer = this
+                        }
+                    },
+                    update = { renderer = it }
+                )
+                DisposableEffect(remoteTrack, renderer) {
+                    val track = remoteTrack
+                    val view = renderer
+                    if (track != null && view != null) track.addSink(view)
+                    onDispose { if (track != null && view != null) track.removeSink(view) }
+                }
+                DisposableEffect(egl) { onDispose { renderer?.release(); egl.release() } }
+            }
+            Text(status, color = ViewerPanelMuted, fontSize = 12.sp)
+            if (requestId != null || call != null) {
+                OutlinedButton(onClick = { stopViewer() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("HENTIKAN LIHAT CCTV")
+                }
+            }
+        }
+    }
+}
