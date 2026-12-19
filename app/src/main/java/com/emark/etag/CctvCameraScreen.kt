@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Environment
 import android.widget.VideoView
+import android.widget.MediaController
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -348,10 +349,16 @@ fun CctvCameraScreen() {
                     Text("REKAMAN LOKAL", color = CctvCyan, style = MaterialTheme.typography.labelLarge)
                     selectedVideo?.let { video ->
                         AndroidView(
-                            factory = { ctx -> VideoView(ctx).apply { setVideoPath(video.absolutePath) } },
+                            factory = { ctx -> VideoView(ctx).apply {
+                                val player = this
+                                setMediaController(MediaController(ctx).apply { setAnchorView(player) })
+                                setOnPreparedListener { it.start() }
+                                setVideoPath(video.absolutePath)
+                            } },
                             update = { view ->
                                 if (view.tag != video.absolutePath) {
                                     view.tag = video.absolutePath
+                                    view.setOnPreparedListener { it.start() }
                                     view.setVideoPath(video.absolutePath)
                                 }
                             },
