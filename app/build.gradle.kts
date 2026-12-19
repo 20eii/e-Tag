@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "com.emark.etag"
-        minSdk = 26
+        minSdk = 29
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
@@ -21,14 +21,6 @@ android {
         compose = true
     }
 
-    // Match eMARK's APK layout: keep DEX entries uncompressed inside the APK
-    // so the GitHub Actions artifact ZIP can compress the APK payload efficiently.
-    // This affects APK packaging only; it does not change runtime code or minSdk.
-    packaging {
-        dex {
-            useLegacyPackaging = false
-        }
-    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
