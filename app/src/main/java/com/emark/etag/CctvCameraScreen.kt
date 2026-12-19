@@ -2,11 +2,16 @@ package com.emark.etag
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Environment
 import android.widget.VideoView
 import android.widget.MediaController
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -77,6 +82,8 @@ fun CctvCameraScreen() {
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var savedVideos by remember { mutableStateOf<List<File>>(emptyList()) }
     var selectedVideo by remember { mutableStateOf<File?>(null) }
+    var monitoring by remember { mutableStateOf(false) }
+    var monitoringStatus by remember { mutableStateOf("Pemantauan latar belakang belum aktif.") }
     val activeRecording by rememberUpdatedState(recording)
 
     fun cctvDirectory(): File {
@@ -92,7 +99,32 @@ fun CctvCameraScreen() {
         if (selectedVideo == null) selectedVideo = savedVideos.firstOrNull()
     }
 
-    LaunchedEffect(Unit) { refreshSavedVideos() }
+    LaunchedEffect(Unit) {
+        refreshSavedVideos()
+        val prefs = context.getSharedPreferences(CctvCameraService.STATE_PREFS, android.content.Context.MODE_PRIVATE)
+        monitoring = prefs.getBoolean(CctvCameraService.KEY_RUNNING, false)
+        monitoringStatus = prefs.getString(CctvCameraService.KEY_STATUS, monitoringStatus) ?: monitoringStatus
+    }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: android.content.Context?, intent: Intent?) {
+                if (intent?.action == CctvCameraService.ACTION_STATE) {
+                    monitoring = intent.getBooleanExtra(CctvCameraService.KEY_RUNNING, false)
+                    monitoringStatus = intent.getStringExtra(CctvCameraService.KEY_STATUS) ?: monitoringStatus
+                    if (!monitoring) refreshSavedVideos()
+                }
+            }
+        }
+        val filter = IntentFilter(CctvCameraService.ACTION_STATE)
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(receiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(receiver, filter)
+        }
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
 
     DisposableEffect(Unit) {
         onDispose { activeRecording?.stop() }
@@ -103,6 +135,24 @@ fun CctvCameraScreen() {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
+    }
+
+    fun startCctvMonitoring() {
+        try {
+            previewRequested = false
+            val intent = Intent(context, CctvCameraService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+            monitoringStatus = "Meminta layanan kamera CCTV dimulai…"
+        } catch (error: Exception) {
+            cameraError = error.localizedMessage ?: "Layanan CCTV tidak dapat dimulai."
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startCctvMonitoring()
+        else cameraError = "Izin notifikasi diperlukan agar status pemantauan selalu terlihat."
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -321,8 +371,28 @@ fun CctvCameraScreen() {
             Text(if (isRecording) "HENTIKAN & SIMPAN REKAMAN" else "MULAI REKAM VIDEO")
         }
 
+        Button(
+            onClick = {
+                val cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                if (!cameraGranted) {
+                    cameraError = "Aktifkan izin kamera terlebih dahulu."
+                } else if (Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    startCctvMonitoring()
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !monitoring && !isRecording,
+            colors = ButtonDefaults.buttonColors(containerColor = CctvCyan, contentColor = Color(0xFF080D18))
+        ) {
+            Text("MULAI PEMANTAUAN LATAR BELAKANG")
+        }
+
         OutlinedButton(
             onClick = {
+                context.startService(Intent(context, CctvCameraService::class.java).setAction(CctvCameraService.ACTION_STOP))
                 stopRecording()
                 previewRequested = false
             },
@@ -331,6 +401,12 @@ fun CctvCameraScreen() {
         ) {
             Text("HENTIKAN KAMERA")
         }
+
+        Text(
+            if (monitoring) "Status: PEMANTAUAN AKTIF • audio nonaktif" else monitoringStatus,
+            color = if (monitoring) CctvCyan else CctvMuted,
+            style = MaterialTheme.typography.bodySmall
+        )
 
         Text(
             when {
@@ -407,7 +483,7 @@ fun CctvCameraScreen() {
 
         Spacer(Modifier.height(4.dp))
         Text(
-            "Kamera hanya berjalan setelah dimulai dari layar ini. Belum ada operasi kamera tersembunyi atau streaming latar belakang. Mode pemantauan jarak jauh memerlukan layanan foreground kamera dan pairing aman.",
+            "Pemantauan latar belakang memakai notifikasi permanen dan tombol Hentikan. Kamera hanya aktif setelah dimulai manual dari aplikasi; layanan tidak otomatis hidup setelah reboot. Streaming jarak jauh belum aktif.",
             color = CctvMuted,
             style = MaterialTheme.typography.bodySmall
         )
