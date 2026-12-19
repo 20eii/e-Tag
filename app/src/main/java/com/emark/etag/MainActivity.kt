@@ -212,9 +212,11 @@ private fun ETagApp() {
 
     DisposableEffect(context) {
         val prefs = context.getSharedPreferences(Week4TagService.STATE_PREFS, Context.MODE_PRIVATE)
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { changedPrefs, key ->
             if (key == Week4TagService.KEY_RUNNING) {
-                lostMode = Week4TagService.isMarkedRunning(context)
+                // Read the published state directly. Re-querying running services here can
+                // race service shutdown and write "true" back while the stop is in progress.
+                lostMode = changedPrefs.getBoolean(Week4TagService.KEY_RUNNING, false)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
