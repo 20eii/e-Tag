@@ -77,6 +77,24 @@ class CctvSignalingRepository(
             onChange(snapshot?.toSession())
         }
 
+    /**
+     * Viewer-side discovery for sessions addressed to this paired device.
+     * The query is constrained by viewer UID and expiry so Firestore rules can
+     * authorize the result without exposing other users' sessions.
+     */
+    fun observeSessionsForViewer(onSessions: (List<Session>) -> Unit): ListenerRegistration {
+        val viewerUid = auth.currentUser?.uid
+            ?: error("Login Firebase diperlukan sebelum mengakses CCTV.")
+        return firestore.collection(SESSIONS)
+            .whereEqualTo("viewerUid", viewerUid)
+            .whereGreaterThan("expiresAt", com.google.firebase.Timestamp.now())
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                onSessions(snapshot.documents.mapNotNull { it.toSession() }
+                    .filter { it.status != CLOSED })
+            }
+    }
+
     suspend fun publishOffer(sessionId: String, sdp: String) {
         require(sdp.isNotBlank())
         updateSession(sessionId, mapOf(
