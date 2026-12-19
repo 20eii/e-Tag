@@ -7,6 +7,22 @@ service cloud.firestore {
 
       allow create, update: if request.auth != null
         && request.auth.uid == userId
+        && request.resource.data.keys().hasAll([
+          'ownerUid',
+          'latitude',
+          'longitude',
+          'accuracyMeters',
+          'capturedAtMillis',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'ownerUid',
+          'latitude',
+          'longitude',
+          'accuracyMeters',
+          'capturedAtMillis',
+          'updatedAt'
+        ])
         && request.resource.data.ownerUid == userId
         && request.resource.data.latitude is number
         && request.resource.data.latitude >= -90
@@ -14,11 +30,9 @@ service cloud.firestore {
         && request.resource.data.longitude is number
         && request.resource.data.longitude >= -180
         && request.resource.data.longitude <= 180
-        && request.resource.data.capturedAtMillis is int
-        && (
-          request.resource.data.accuracyMeters == null
-          || request.resource.data.accuracyMeters is number
-        );
+        && request.resource.data.accuracyMeters is number
+          ? request.resource.data.accuracyMeters >= 0
+          : request.resource.data.accuracyMeters == null;
     }
   }
 }
