@@ -75,7 +75,7 @@ class CctvCameraService : LifecycleService() {
         try {
             val future = ProcessCameraProvider.getInstance(applicationContext)
             future.addListener({
-                if (stopRequested || isDestroyed) return@addListener
+                if (stopRequested) return@addListener
                 try {
                     val provider = future.get()
                     val recorderUseCase = Recorder.Builder()
