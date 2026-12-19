@@ -120,6 +120,7 @@ fun CctvCameraScreen() {
     var videoDuration by remember { mutableStateOf(0) }
     var videoSeeking by remember { mutableStateOf(false) }
     var monitoring by remember { mutableStateOf(false) }
+    var remoteStandby by remember { mutableStateOf(false) }
     var monitoringStatus by remember { mutableStateOf("Pemantauan latar belakang belum aktif.") }
     var previewProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     val activeRecording by rememberUpdatedState(recording)
@@ -283,6 +284,42 @@ fun CctvCameraScreen() {
     ) { granted ->
         if (granted) startCctvMonitoring()
         else cameraError = "Izin notifikasi diperlukan agar status pemantauan selalu terlihat."
+    }
+
+    fun startRemoteStandby() {
+        if (isRecording) {
+            cameraError = "Hentikan rekaman lokal sebelum mengaktifkan CCTV remote."
+            return
+        }
+        try {
+            previewProvider?.unbindAll()
+            previewProvider = null
+            videoCapture = null
+            previewRequested = false
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, com.emark.etag.cctv.CctvLiveStandbyService::class.java)
+            )
+            remoteStandby = true
+            cameraError = null
+        } catch (error: Exception) {
+            cameraError = error.localizedMessage ?: "CCTV remote tidak dapat diaktifkan."
+        }
+    }
+
+    fun stopRemoteStandby() {
+        context.startService(
+            Intent(context, com.emark.etag.cctv.CctvLiveStandbyService::class.java)
+                .setAction(com.emark.etag.cctv.CctvLiveStandbyService.ACTION_STOP)
+        )
+        remoteStandby = false
+    }
+
+    val remoteNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startRemoteStandby()
+        else cameraError = "Izin notifikasi diperlukan agar status CCTV remote terlihat."
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -488,7 +525,7 @@ fun CctvCameraScreen() {
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    "Preview dan rekaman tersimpan di penyimpanan khusus aplikasi. Rekaman dibuat tanpa audio; streaming jarak jauh belum aktif.",
+                    "Preview dan rekaman lokal tetap terpisah dari CCTV remote. Mode remote hanya mengirim video langsung dan tidak menyimpan MP4.",
                     color = CctvMuted,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -496,6 +533,43 @@ fun CctvCameraScreen() {
         }
 
         CctvPairingPanel()
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = CctvPanel,
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("CCTV REMOTE • TANPA REKAMAN LOKAL", color = CctvCyan,
+                    style = MaterialTheme.typography.labelLarge)
+                Text(
+                    if (remoteStandby) "Mode standby remote aktif. Kamera siap menerima permintaan dari perangkat tertaut."
+                    else "Aktifkan agar perangkat tertaut dapat meminta tayangan langsung. Tidak membuat file MP4.",
+                    color = CctvMuted, style = MaterialTheme.typography.bodySmall
+                )
+                Button(
+                    onClick = {
+                        val cameraGranted = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!cameraGranted) {
+                            cameraError = "Izinkan akses kamera terlebih dahulu."
+                        } else if (Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            remoteNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else startRemoteStandby()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !remoteStandby && !monitoring && !isRecording,
+                    colors = ButtonDefaults.buttonColors(containerColor = CctvCyan, contentColor = Color(0xFF080D18))
+                ) { Text("AKTIFKAN CCTV REMOTE") }
+                OutlinedButton(
+                    onClick = { stopRemoteStandby() },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = remoteStandby
+                ) { Text("HENTIKAN CCTV REMOTE", color = CctvRed) }
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -586,7 +660,8 @@ fun CctvCameraScreen() {
         }
 
         Text(
-            if (monitoring) "Status: PEMANTAUAN AKTIF • audio nonaktif" else monitoringStatus,
+            if (remoteStandby) "Status: CCTV REMOTE STANDBY • tanpa rekaman lokal"
+            else if (monitoring) "Status: PEMANTAUAN AKTIF • audio nonaktif" else monitoringStatus,
             color = if (monitoring) CctvCyan else CctvMuted,
             style = MaterialTheme.typography.bodySmall
         )
@@ -809,7 +884,7 @@ fun CctvCameraScreen() {
 
         Spacer(Modifier.height(4.dp))
         Text(
-            "File rekaman disimpan di folder privat aplikasi: ${cctvDirectory().absolutePath}. Android 11+ biasanya menyembunyikan Android/data dari file manager biasa. Gunakan tombol EKSPOR untuk menyalin video ke folder yang kamu pilih. Pemantauan latar belakang memakai notifikasi permanen dan tombol Hentikan. Kamera hanya aktif setelah dimulai manual dari aplikasi; layanan tidak otomatis hidup setelah reboot. Streaming jarak jauh belum aktif.",
+            "File rekaman lokal disimpan di folder privat aplikasi: ${cctvDirectory().absolutePath}. CCTV remote berjalan terpisah tanpa membuat MP4, hanya setelah diaktifkan manual, dengan notifikasi permanen dan tombol Hentikan. Layanan tidak otomatis hidup setelah reboot.",
             color = CctvMuted,
             style = MaterialTheme.typography.bodySmall
         )
