@@ -20,6 +20,7 @@ class PairingRepository(
 ) {
     data class PairingCode(val token: String, val expiresAtMillis: Long)
     data class PairedDevice(val viewerUid: String, val pairedAtMillis: Long?)
+    data class PairedCamera(val ownerUid: String, val pairedAtMillis: Long?)
 
     private val collection get() = firestore.collection(COLLECTION)
 
@@ -95,6 +96,22 @@ class PairingRepository(
                     val viewerUid = doc.getString("viewerUid") ?: return@mapNotNull null
                     PairedDevice(viewerUid, doc.getTimestamp("pairedAt")?.toDate()?.time)
                 })
+            }
+    }
+
+    /** Observe camera devices linked to this viewer account. */
+    suspend fun observePairedCameras(onCameras: (List<PairedCamera>) -> Unit): ListenerRegistration {
+        val viewerUid = ensureSignedIn()
+        return firestore.collection(PAIRS_COLLECTION)
+            .whereEqualTo("viewerUid", viewerUid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                onCameras(snapshot.documents
+                    .filter { it.getString("status") == PAIR_ACTIVE }
+                    .mapNotNull { doc ->
+                        val ownerUid = doc.getString("ownerUid") ?: return@mapNotNull null
+                        PairedCamera(ownerUid, doc.getTimestamp("pairedAt")?.toDate()?.time)
+                    })
             }
     }
 
