@@ -107,24 +107,22 @@ class CctvCameraService : LifecycleService() {
                                 }
                                 is VideoRecordEvent.Finalize -> {
                                     recording = null
-                                    if (event.hasError()) {
+                                    val finalStatus = if (event.hasError()) {
                                         file.delete()
-                                        updateState(false, "Rekaman CCTV gagal (kode ${event.error}).")
+                                        "Rekaman CCTV gagal (kode ${event.error})."
                                     } else {
-                                        updateState(false, "Rekaman CCTV tersimpan: ${file.name}")
+                                        "Rekaman CCTV tersimpan: ${file.name}"
                                     }
-                                    finishCameraService()
+                                    finishCameraService(finalStatus)
                                 }
                             }
                         }
                 } catch (error: Exception) {
-                    updateState(false, "Kamera CCTV gagal dimulai: ${error.localizedMessage ?: "kesalahan kamera"}")
-                    stopCameraService()
+                    stopCameraService("Kamera CCTV gagal dimulai: ${error.localizedMessage ?: "kesalahan kamera"}")
                 }
             }, ContextCompat.getMainExecutor(this))
         } catch (error: Exception) {
-            updateState(false, "Tidak dapat menyiapkan kamera: ${error.localizedMessage ?: "kesalahan"}")
-            stopCameraService()
+            stopCameraService("Tidak dapat menyiapkan kamera: ${error.localizedMessage ?: "kesalahan"}")
         }
     }
 
@@ -133,22 +131,22 @@ class CctvCameraService : LifecycleService() {
         return File(movies, "e-Tag/CCTV")
     }
 
-    private fun stopCameraService() {
+    private fun stopCameraService(statusMessage: String = "Pemantauan CCTV dihentikan.") {
         stopRequested = true
         val activeRecording = recording
         if (activeRecording != null) {
             activeRecording.stop()
             return
         }
-        finishCameraService()
+        finishCameraService(statusMessage)
     }
 
-    private fun finishCameraService() {
+    private fun finishCameraService(statusMessage: String = "Pemantauan CCTV dihentikan.") {
         recording = null
         cameraProvider?.unbindAll()
         cameraProvider = null
         cameraStarted = false
-        updateState(false, "Pemantauan CCTV dihentikan.")
+        updateState(false, statusMessage)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -204,7 +202,10 @@ class CctvCameraService : LifecycleService() {
         recording = null
         cameraProvider?.unbindAll()
         cameraProvider = null
-        updateState(false, "Layanan CCTV tidak aktif.")
+        if (cameraStarted) {
+            cameraStarted = false
+            updateState(false, "Layanan CCTV terhenti.")
+        }
         super.onDestroy()
     }
 
