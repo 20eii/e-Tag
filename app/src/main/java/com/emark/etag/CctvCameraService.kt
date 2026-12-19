@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Environment
 import android.os.IBinder
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -74,7 +73,6 @@ class CctvCameraService : LifecycleService() {
             future.addListener({
                 try {
                     val provider = future.get()
-                    val preview = Preview.Builder().build()
                     val recorderUseCase = Recorder.Builder()
                         .setQualitySelector(
                             QualitySelector.from(
@@ -85,7 +83,7 @@ class CctvCameraService : LifecycleService() {
                         .build()
                     val video = VideoCapture.withOutput(recorderUseCase)
                     provider.unbindAll()
-                    provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, video)
+                    provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, video)
                     cameraProvider = provider
 
                     val directory = cctvDirectory()
