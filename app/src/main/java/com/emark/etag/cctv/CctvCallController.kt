@@ -127,7 +127,12 @@ class CctvCallController(
         captureLocalVideo = capture,
         onLocalIceCandidate = { candidate -> publishCandidate(candidate, capture) },
         onRemoteVideoTrack = onRemoteVideoTrack,
-        onConnectionState = { state -> onStatus(stateLabel(state)) },
+        onConnectionState = { state ->
+            onStatus(stateLabel(state))
+            if (state == PeerConnection.IceConnectionState.FAILED) {
+                fail(IllegalStateException("Jalur jaringan WebRTC gagal. Silakan coba sambungkan kembali."))
+            }
+        },
         onError = onError
     )
 
