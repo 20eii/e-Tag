@@ -395,11 +395,12 @@ fun CctvCameraScreen() {
                 context.startService(Intent(context, CctvCameraService::class.java).setAction(CctvCameraService.ACTION_STOP))
                 stopRecording()
                 previewRequested = false
+                monitoring = false
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = previewRequested
+            enabled = previewRequested || monitoring
         ) {
-            Text("HENTIKAN KAMERA")
+            Text(if (monitoring) "HENTIKAN PEMANTAUAN" else "HENTIKAN KAMERA")
         }
 
         Text(
