@@ -1,0 +1,192 @@
+package com.emark.etag.cctv
+
+import com.google.android.gms.tasks.Task
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * Authenticated Firestore signaling transport for one paired camera/viewer session.
+ * WebRTC media never passes through Firestore; only SDP and ICE metadata do.
+ */
+class CctvSignalingRepository(
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
+) {
+    data class Session(
+        val id: String,
+        val ownerUid: String,
+        val viewerUid: String,
+        val status: String,
+        val offerSdp: String?,
+        val answerSdp: String?
+    )
+
+    data class IceCandidate(
+        val id: String,
+        val sdp: String,
+        val sdpMid: String?,
+        val sdpMLineIndex: Int
+    )
+
+    suspend fun createCameraSession(viewerUid: String): String {
+        val ownerUid = requireUid()
+        require(viewerUid.isNotBlank() && viewerUid != ownerUid) { "Viewer tidak valid." }
+        val pairId = "${ownerUid}_${viewerUid}"
+        val pair = firestore.collection(PAIRS).document(pairId).get().awaitResult()
+        check(pair.exists() && pair.getString("ownerUid") == ownerUid
+            && pair.getString("viewerUid") == viewerUid
+            && pair.getString("status") == ACTIVE) { "Perangkat viewer tidak lagi tertaut." }
+
+        val id = UUID.randomUUID().toString()
+        firestore.collection(SESSIONS).document(id).set(mapOf(
+            "ownerUid" to ownerUid,
+            "viewerUid" to viewerUid,
+            "status" to WAITING_OFFER,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+            "expiresAt" to com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + SESSION_TTL_MS)),
+            "offerSdp" to null,
+            "answerSdp" to null
+        )).awaitResult()
+        return id
+    }
+
+    suspend fun joinCameraSession(sessionId: String): Session {
+        val viewerUid = requireUid()
+        val ref = firestore.collection(SESSIONS).document(sessionId)
+        val snapshot = ref.get().awaitResult()
+        val session = snapshot.toSession() ?: error("Sesi CCTV tidak ditemukan.")
+        check(session.viewerUid == viewerUid) { "Sesi ini bukan untuk perangkat Anda." }
+        check(session.status != CLOSED) { "Sesi CCTV sudah ditutup." }
+        check(snapshot.getTimestamp("expiresAt")?.toDate()?.time?.let { it > System.currentTimeMillis() } == true) {
+            "Sesi CCTV sudah kedaluwarsa."
+        }
+        return session
+    }
+
+    fun observeSession(sessionId: String, onChange: (Session?) -> Unit): ListenerRegistration =
+        firestore.collection(SESSIONS).document(sessionId).addSnapshotListener { snapshot, error ->
+            if (error != null) return@addSnapshotListener
+            onChange(snapshot?.toSession())
+        }
+
+    suspend fun publishOffer(sessionId: String, sdp: String) {
+        require(sdp.isNotBlank())
+        updateSession(sessionId, mapOf(
+            "offerSdp" to sdp,
+            "status" to OFFER_READY,
+            "updatedAt" to FieldValue.serverTimestamp()
+        ))
+    }
+
+    suspend fun publishAnswer(sessionId: String, sdp: String) {
+        require(sdp.isNotBlank())
+        updateSession(sessionId, mapOf(
+            "answerSdp" to sdp,
+            "status" to ANSWER_READY,
+            "updatedAt" to FieldValue.serverTimestamp()
+        ))
+    }
+
+    suspend fun addIceCandidate(sessionId: String, fromCamera: Boolean, candidate: IceCandidate) {
+        require(candidate.sdp.isNotBlank())
+        val uid = requireUid()
+        val session = firestore.collection(SESSIONS).document(sessionId).get().awaitResult()
+        check(session.exists() && (session.getString("ownerUid") == uid || session.getString("viewerUid") == uid)) {
+            "Tidak memiliki akses ke sesi CCTV."
+        }
+        val collection = if (fromCamera) CAMERA_CANDIDATES else VIEWER_CANDIDATES
+        val data = mapOf(
+            "sdp" to candidate.sdp,
+            "sdpMid" to candidate.sdpMid,
+            "sdpMLineIndex" to candidate.sdpMLineIndex,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        firestore.collection(SESSIONS).document(sessionId).collection(collection)
+            .document(candidate.id.ifBlank { UUID.randomUUID().toString() }).set(data).awaitResult()
+    }
+
+    fun observeIceCandidates(
+        sessionId: String,
+        fromCamera: Boolean,
+        onCandidate: (IceCandidate) -> Unit
+    ): ListenerRegistration {
+        val collection = if (fromCamera) VIEWER_CANDIDATES else CAMERA_CANDIDATES
+        return firestore.collection(SESSIONS).document(sessionId).collection(collection)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                snapshot.documentChanges.forEach { change ->
+                    val doc = change.document
+                    val sdp = doc.getString("sdp") ?: return@forEach
+                    onCandidate(IceCandidate(
+                        doc.id, sdp, doc.getString("sdpMid"),
+                        (doc.getLong("sdpMLineIndex") ?: 0L).toInt()
+                    ))
+                }
+            }
+    }
+
+    suspend fun closeSession(sessionId: String) {
+        updateSession(sessionId, mapOf(
+            "status" to CLOSED,
+            "updatedAt" to FieldValue.serverTimestamp()
+        ))
+    }
+
+    private suspend fun updateSession(sessionId: String, values: Map<String, Any?>) {
+        val uid = requireUid()
+        val ref = firestore.collection(SESSIONS).document(sessionId)
+        val snapshot = ref.get().awaitResult()
+        check(snapshot.exists() && (snapshot.getString("ownerUid") == uid || snapshot.getString("viewerUid") == uid)) {
+            "Tidak memiliki akses ke sesi CCTV."
+        }
+        check(snapshot.getString("status") != CLOSED) { "Sesi CCTV sudah ditutup." }
+        ref.update(values).awaitResult()
+    }
+
+    private suspend fun requireUid(): String =
+        auth.currentUser?.uid ?: error("Login Firebase diperlukan sebelum mengakses CCTV.")
+
+    private fun DocumentSnapshot.toSession(): Session? {
+        if (!exists()) return null
+        val owner = getString("ownerUid") ?: return null
+        val viewer = getString("viewerUid") ?: return null
+        return Session(id, owner, viewer, getString("status") ?: WAITING_OFFER,
+            getString("offerSdp"), getString("answerSdp"))
+    }
+
+    private companion object {
+        const val PAIRS = "cctv_pairs"
+        const val SESSIONS = "cctv_sessions"
+        const val CAMERA_CANDIDATES = "camera_candidates"
+        const val VIEWER_CANDIDATES = "viewer_candidates"
+        const val ACTIVE = "active"
+        const val WAITING_OFFER = "waiting_offer"
+        const val OFFER_READY = "offer_ready"
+        const val ANSWER_READY = "answer_ready"
+        const val CLOSED = "closed"
+        const val SESSION_TTL_MS = 30L * 60L * 1000L
+    }
+}
+
+private suspend fun <T> Task<T>.awaitResult(): T =
+    suspendCancellableCoroutine { continuation ->
+        addOnCompleteListener { task ->
+            if (!continuation.isActive) return@addOnCompleteListener
+            if (task.isSuccessful) {
+                @Suppress("UNCHECKED_CAST")
+                continuation.resume(task.result as T)
+            } else {
+                continuation.resumeWithException(
+                    task.exception ?: IllegalStateException("Operasi Firebase gagal.")
+                )
+            }
+        }
+    }
