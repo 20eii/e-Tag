@@ -35,7 +35,10 @@ class Week4TagService : Service() {
         createChannel()
         advertiser = TagAdvertiser(applicationContext) { active, message ->
             getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_RUNNING, active).apply()
+                .edit()
+                .putBoolean(KEY_RUNNING, active)
+                .putString(KEY_LAST_STATUS, message)
+                .apply()
             refreshNotification(message)
             if (!active) stopSelf()
         }
