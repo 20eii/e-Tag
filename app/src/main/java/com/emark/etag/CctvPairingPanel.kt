@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.emark.etag.cctv.PairingRepository
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,15 +88,19 @@ fun CctvPairingPanel() {
                 onClick = {
                     scope.launch {
                         busy = true
-                        runCatching { repository.createPairingCode() }
-                            .onSuccess {
-                                code = it
-                                status = "Kode dibuat. Berlaku sampai ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it.expiresAtMillis))}."
-                            }
-                            .onFailure {
-                                status = "Gagal membuat kode: ${it.localizedMessage ?: "Firebase error"}"
-                            }
-                        busy = false
+                        status = "Menghubungkan ke Firebase Authentication…"
+                        try {
+                            val result = withTimeout(20_000) { repository.createPairingCode() }
+                            code = result
+                            status = "Kode dibuat. Berlaku sampai ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(result.expiresAtMillis))}."
+                        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+                            status = "Waktu habis saat menghubungkan Firebase (20 detik). Periksa internet dan Firebase Authentication > Anonymous."
+                        } catch (error: Exception) {
+                            val detail = error.localizedMessage ?: error.javaClass.simpleName
+                            status = "Gagal membuat kode: $detail"
+                        } finally {
+                            busy = false
+                        }
                     }
                 },
                 enabled = !busy
