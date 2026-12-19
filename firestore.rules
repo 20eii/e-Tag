@@ -73,7 +73,10 @@ service cloud.firestore {
         && request.resource.data.approvedAt == null;
 
       // Viewer can move a valid, unused code to requested exactly once.
-      allow update: if request.auth != null && (
+      allow update: if request.auth != null
+        && request.resource.data.keys().hasAll(['ownerUid', 'status', 'expiresAt', 'createdAt', 'viewerUid', 'requestedAt', 'approvedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid', 'status', 'expiresAt', 'createdAt', 'viewerUid', 'requestedAt', 'approvedAt'])
+        && (
         (resource.data.status == 'pending'
           && resource.data.expiresAt > request.time
           && request.resource.data.status == 'requested'
