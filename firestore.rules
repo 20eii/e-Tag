@@ -88,3 +88,90 @@ service cloud.firestore {
     }
   }
 }
+
+    // WebRTC signaling only. Media packets never enter Firestore.
+    match /cctv_sessions/{sessionId} {
+      function isParticipant() {
+        return request.auth != null
+          && (resource.data.ownerUid == request.auth.uid
+            || resource.data.viewerUid == request.auth.uid);
+      }
+      function paired(owner, viewer) {
+        return exists(/databases/$(database)/documents/cctv_pairs/$(owner + '_' + viewer))
+          && get(/databases/$(database)/documents/cctv_pairs/$(owner + '_' + viewer)).data.status == 'active';
+      }
+
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasAll(['ownerUid','viewerUid','status','createdAt','updatedAt','expiresAt','offerSdp','answerSdp'])
+        && request.resource.data.keys().hasOnly(['ownerUid','viewerUid','status','createdAt','updatedAt','expiresAt','offerSdp','answerSdp'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.viewerUid is string
+        && request.resource.data.viewerUid != request.auth.uid
+        && paired(request.auth.uid, request.resource.data.viewerUid)
+        && request.resource.data.status == 'waiting_offer'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(30, 'm')
+        && request.resource.data.offerSdp == null
+        && request.resource.data.answerSdp == null;
+
+      allow get, list: if isParticipant() && resource.data.expiresAt > request.time;
+
+      allow update: if isParticipant()
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.viewerUid == resource.data.viewerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.expiresAt == resource.data.expiresAt
+        && request.resource.data.updatedAt == request.time
+        && (
+          (request.auth.uid == resource.data.ownerUid
+            && resource.data.status == 'waiting_offer'
+            && request.resource.data.status == 'offer_ready'
+            && request.resource.data.offerSdp is string
+            && request.resource.data.offerSdp.size() > 0
+            && request.resource.data.answerSdp == null)
+          ||
+          (request.auth.uid == resource.data.viewerUid
+            && resource.data.status == 'offer_ready'
+            && request.resource.data.status == 'answer_ready'
+            && request.resource.data.offerSdp == resource.data.offerSdp
+            && request.resource.data.answerSdp is string
+            && request.resource.data.answerSdp.size() > 0)
+          ||
+          (request.resource.data.status == 'closed'
+            && request.resource.data.offerSdp == resource.data.offerSdp
+            && request.resource.data.answerSdp == resource.data.answerSdp)
+        );
+
+      allow delete: if isParticipant();
+
+      match /{candidateCollection}/{candidateId} {
+        function validSession() {
+          return exists(/databases/$(database)/documents/cctv_sessions/$(sessionId))
+            && get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.expiresAt > request.time;
+        }
+        function sessionOwner() {
+          return get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.ownerUid;
+        }
+        function sessionViewer() {
+          return get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.viewerUid;
+        }
+        allow get, list: if request.auth != null && validSession()
+          && (request.auth.uid == sessionOwner() || request.auth.uid == sessionViewer())
+          && candidateCollection in ['camera_candidates','viewer_candidates'];
+        allow create: if request.auth != null && validSession()
+          && request.resource.data.keys().hasAll(['sdp','sdpMid','sdpMLineIndex','createdAt'])
+          && request.resource.data.keys().hasOnly(['sdp','sdpMid','sdpMLineIndex','createdAt'])
+          && request.resource.data.sdp is string
+          && request.resource.data.sdp.size() > 0
+          && request.resource.data.sdpMLineIndex is int
+          && request.resource.data.createdAt == request.time
+          && ((candidateCollection == 'camera_candidates' && request.auth.uid == sessionOwner())
+            || (candidateCollection == 'viewer_candidates' && request.auth.uid == sessionViewer()));
+        allow update, delete: if false;
+      }
+    }
+  }
+}
