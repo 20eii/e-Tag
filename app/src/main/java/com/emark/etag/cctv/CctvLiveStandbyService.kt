@@ -77,6 +77,11 @@ class CctvLiveStandbyService : LifecycleService() {
                             activeCall?.close(closeRemoteSession = true)
                             activeCall = null
                             activeRequestId = null
+                        },
+                        onSessionEnded = {
+                            activeCall = null
+                            activeRequestId = null
+                            updateNotification("CCTV remote aktif • menunggu permintaan viewer")
                         }
                     )
                     activeCall = call
