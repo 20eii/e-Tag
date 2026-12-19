@@ -194,18 +194,17 @@ fun CctvPairingPanel() {
                     scope.launch {
                         busy = true
                         val submittedToken = enteredToken
-                        runCatching { repository.requestPairing(submittedToken) }
-                            .onSuccess {
-                                approvalListener?.remove()
-                                approvalListener = repository.observeApproval(submittedToken) { approved ->
-                                    if (approved) status = "PAIRING DISETUJUI. Perangkat viewer sudah terhubung."
-                                }
-                                status = "Permintaan terkirim. Tunggu persetujuan di HP kamera."
-                                enteredToken = ""
+                        try {
+                            repository.requestPairing(submittedToken)
+                            approvalListener?.remove()
+                            approvalListener = repository.observeApproval(submittedToken) { approved ->
+                                if (approved) status = "PAIRING DISETUJUI. Perangkat viewer sudah terhubung."
                             }
-                            .onFailure {
-                                status = "Permintaan gagal: ${it.localizedMessage ?: "Firebase error"}"
-                            }
+                            status = "Permintaan terkirim. Tunggu persetujuan di HP kamera."
+                            enteredToken = ""
+                        } catch (error: Exception) {
+                            status = "Permintaan gagal: ${error.localizedMessage ?: "Firebase error"}"
+                        }
                         busy = false
                     }
                 }
