@@ -88,16 +88,22 @@ fun CctvPairingPanel() {
                 onClick = {
                     scope.launch {
                         busy = true
-                        status = "Menghubungkan ke Firebase Authentication…"
+                        status = "Memulai Firebase Authentication…"
+                        var stage = "AUTH"
                         try {
-                            val result = withTimeout(20_000) { repository.createPairingCode() }
+                            val result = repository.createPairingCode { currentStage ->
+                                stage = currentStage
+                                status = if (currentStage == "AUTH") "Menghubungkan Firebase Authentication…" else "Login berhasil. Menyimpan kode ke Cloud Firestore…"
+                            }.let { result ->
+                                result
+                            }
                             code = result
                             status = "Kode dibuat. Berlaku sampai ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(result.expiresAtMillis))}."
                         } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
-                            status = "Waktu habis saat menghubungkan Firebase (20 detik). Periksa internet dan Firebase Authentication > Anonymous."
+                            status = "Waktu habis pada tahap ${if (stage == "AUTH") "Firebase Authentication" else "Cloud Firestore"}. Periksa koneksi dan konfigurasi layanan tersebut."
                         } catch (error: Exception) {
                             val detail = error.localizedMessage ?: error.javaClass.simpleName
-                            status = "Gagal membuat kode: $detail"
+                            status = "Gagal pada tahap ${if (stage == "AUTH") "Authentication" else "Firestore"}: $detail"
                         } finally {
                             busy = false
                         }
