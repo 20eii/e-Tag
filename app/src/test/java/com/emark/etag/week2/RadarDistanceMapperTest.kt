@@ -47,7 +47,9 @@ class RadarDistanceMapperTest {
         val smoother = RssiSmoother(alpha = 1.0, windowSize = 3)
         assertEquals(-60, smoother.update(-60))
         assertEquals(-60, smoother.update(-78))
-        assertEquals(-60, smoother.update(-61))
+        // With a three-sample window, the third sample replaces the oldest
+        // value, so the median becomes -61 dBm.
+        assertEquals(-61, smoother.update(-61))
         assertEquals(-62, smoother.update(-62))
     }
 
