@@ -103,6 +103,7 @@ fun CctvCameraScreen() {
     var videoPlayer by remember { mutableStateOf<VideoView?>(null) }
     var videoPrepared by remember { mutableStateOf(false) }
     var videoPlaying by remember { mutableStateOf(false) }
+    var videoExpanded by remember { mutableStateOf(false) }
     var monitoring by remember { mutableStateOf(false) }
     var monitoringStatus by remember { mutableStateOf("Pemantauan latar belakang belum aktif.") }
     val activeRecording by rememberUpdatedState(recording)
@@ -582,7 +583,7 @@ fun CctvCameraScreen() {
                                     view.setVideoPath(video.absolutePath)
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth().height(190.dp)
+                            modifier = Modifier.fillMaxWidth().height(if (videoExpanded) 360.dp else 190.dp)
                         )
                         androidx.compose.foundation.layout.Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -597,6 +598,7 @@ fun CctvCameraScreen() {
                                     } else {
                                         player.start()
                                         videoPlaying = true
+                                        videoExpanded = true
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
