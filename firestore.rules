@@ -20,7 +20,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // QR token is 256-bit random; its SHA-256 digest is the document ID.
     match /cctv_pairing/{pairingId} {
       allow get: if request.auth != null
         && pairingId.matches('^[0-9a-f]{64}$')
@@ -42,8 +41,8 @@ service cloud.firestore {
         && request.resource.data.viewerUid == null
         && request.resource.data.pairedAt == null;
 
-      // The viewer consumes the token exactly once as part of the same transaction
-      // that creates the pair record; getAfter() verifies both writes atomically.
+      // The viewer may consume a token only when the matching pair record
+      // is also present after this atomic transaction.
       allow update: if request.auth != null
         && resource.data.status == 'pending'
         && resource.data.expiresAt > request.time
@@ -55,12 +54,20 @@ service cloud.firestore {
         && request.resource.data.status == 'paired'
         && request.resource.data.viewerUid == request.auth.uid
         && request.resource.data.viewerUid != resource.data.ownerUid
-        && request.resource.data.pairedAt == request.time;
+        && request.resource.data.pairedAt == request.time
+        && getAfter(/databases/$(database)/documents/cctv_pairs/$(resource.data.ownerUid + '_' + request.auth.uid)).data.pairingId == pairingId
+        && getAfter(/databases/$(database)/documents/cctv_pairs/$(resource.data.ownerUid + '_' + request.auth.uid)).data.status == 'active';
       allow delete: if request.auth != null && resource.data.ownerUid == request.auth.uid;
     }
 
     match /cctv_pairs/{pairId} {
-      allow get, list: if request.auth != null
+      // A viewer must be allowed to check that its deterministic pair document
+      // does not exist yet before creating it in the transaction.
+      allow get: if request.auth != null
+        && (!exists(/databases/$(database)/documents/cctv_pairs/$(pairId))
+          || resource.data.ownerUid == request.auth.uid
+          || resource.data.viewerUid == request.auth.uid);
+      allow list: if request.auth != null
         && (resource.data.ownerUid == request.auth.uid || resource.data.viewerUid == request.auth.uid);
       allow create: if request.auth != null
         && request.resource.data.keys().hasAll(['ownerUid','viewerUid','pairingId','status','pairedAt'])
