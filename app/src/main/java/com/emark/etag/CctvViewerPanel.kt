@@ -338,14 +338,16 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     // Firestore cannot emit an event when a phone disappears abruptly.
     // Expire the last "online" snapshot locally if no heartbeat refresh arrives.
     LaunchedEffect(cameras, cameraHeartbeatAt.toMap()) {
-        val latestHeartbeat = cameraHeartbeatAt.values.maxOrNull() ?: return@LaunchedEffect
-        val expiresAt = latestHeartbeat + 65_000L
-        delay((expiresAt - System.currentTimeMillis()).coerceAtLeast(0L))
-        val now = System.currentTimeMillis()
         cameras.forEach { camera ->
-            val heartbeatAt = cameraHeartbeatAt[camera.ownerUid] ?: return@forEach
-            if (cameraOnline[camera.ownerUid] == true && now - heartbeatAt >= 65_000L) {
-                cameraOnline[camera.ownerUid] = false
+            launch {
+                val heartbeatAt = cameraHeartbeatAt[camera.ownerUid] ?: return@launch
+                val expiresAt = heartbeatAt + 65_000L
+                delay((expiresAt - System.currentTimeMillis()).coerceAtLeast(0L))
+                val latestHeartbeat = cameraHeartbeatAt[camera.ownerUid] ?: return@launch
+                if (cameraOnline[camera.ownerUid] == true &&
+                    System.currentTimeMillis() - latestHeartbeat >= 65_000L) {
+                    cameraOnline[camera.ownerUid] = false
+                }
             }
         }
     }
