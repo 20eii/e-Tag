@@ -63,6 +63,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     var remoteTrack by remember { mutableStateOf<VideoTrack?>(null) }
     var status by remember { mutableStateOf("Memeriksa status kamera tertaut…") }
     val cameraOnline = remember { mutableStateMapOf<String, Boolean?>() }
+    val cameraHeartbeatAt = remember { mutableStateMapOf<String, Long>() }
     var busy by remember { mutableStateOf(false) }
     var selectedOwnerUid by remember { mutableStateOf<String?>(null) }
     var retryArmed by remember { mutableStateOf(false) }
@@ -326,8 +327,9 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
 
     DisposableEffect(cameras, signaling) {
         val listeners = cameras.map { camera ->
-            signaling.observeCameraPresence(camera.ownerUid) { online ->
+            signaling.observeCameraPresence(camera.ownerUid) { online, heartbeatAt ->
                 cameraOnline[camera.ownerUid] = online
+                if (heartbeatAt != null) cameraHeartbeatAt[camera.ownerUid] = heartbeatAt
             }
         }
         onDispose { listeners.forEach { it.remove() } }
@@ -335,10 +337,16 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
 
     // Firestore cannot emit an event when a phone disappears abruptly.
     // Expire the last "online" snapshot locally if no heartbeat refresh arrives.
-    LaunchedEffect(cameras, cameraOnline.toMap()) {
-        delay(65_000)
+    LaunchedEffect(cameras, cameraHeartbeatAt.toMap()) {
+        val latestHeartbeat = cameraHeartbeatAt.values.maxOrNull() ?: return@LaunchedEffect
+        val expiresAt = latestHeartbeat + 65_000L
+        delay((expiresAt - System.currentTimeMillis()).coerceAtLeast(0L))
+        val now = System.currentTimeMillis()
         cameras.forEach { camera ->
-            if (cameraOnline[camera.ownerUid] == true) cameraOnline[camera.ownerUid] = false
+            val heartbeatAt = cameraHeartbeatAt[camera.ownerUid] ?: return@forEach
+            if (cameraOnline[camera.ownerUid] == true && now - heartbeatAt >= 65_000L) {
+                cameraOnline[camera.ownerUid] = false
+            }
         }
     }
 
