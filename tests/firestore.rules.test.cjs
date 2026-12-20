@@ -22,7 +22,7 @@ test("both participants can observe revoked pair tombstone",async()=>{
 test("revoked viewer cannot read active session or write ICE",async()=>{
   const viewer=env.authenticatedContext("viewerB").firestore();
   await assertFails(getDoc(doc(viewer,"cctv_sessions/sessionA")));
-  await assertFails(setDoc(doc(viewer,"cctv_sessions/sessionA/viewer_candidates/candidateA"),{sdp:"candidate",sdpMid:"0",sdpMLineIndex:0,createdAt:serverTimestamp()}));
+  await assertFails(setDoc(doc(viewer,"cctv_sessions/sessionA/viewer_candidates/candidateA"),{sdp:"candidate",sdpMid:"0",sdpMLineIndex:0,revision:0,ufrag:"ufrag0",createdAt:serverTimestamp()}));
 });
 test("revoked viewer cannot create a new camera request",async()=>{
   const viewer=env.authenticatedContext("viewerB").firestore();
@@ -69,12 +69,12 @@ test("active CCTV session accepts a revisioned ICE restart offer and matching an
     offerRevision:1,answerRevision:-1,updatedAt:serverTimestamp(),
   }));
   await assertSucceeds(setDoc(doc(owner,"cctv_sessions/sessionA/camera_candidates/cameraIce1"),{
-    sdp:"candidate:camera-restart",sdpMid:"0",sdpMLineIndex:0,revision:1,createdAt:serverTimestamp(),
+    sdp:"candidate:camera-restart ufrag camRestart",sdpMid:"0",sdpMLineIndex:0,revision:1,ufrag:"camRestart",createdAt:serverTimestamp(),
   }));
   await assertSucceeds(updateDoc(doc(viewer,"cctv_sessions/sessionA"),{
     status:"answer_ready",answerSdp:"ice-restart-answer",answerRevision:1,updatedAt:serverTimestamp(),
   }));
   await assertSucceeds(setDoc(doc(viewer,"cctv_sessions/sessionA/viewer_candidates/viewerIce1"),{
-    sdp:"candidate:viewer-restart",sdpMid:"0",sdpMLineIndex:0,revision:1,createdAt:serverTimestamp(),
+    sdp:"candidate:viewer-restart ufrag viewRestart",sdpMid:"0",sdpMLineIndex:0,revision:1,ufrag:"viewRestart",createdAt:serverTimestamp(),
   }));
 });
