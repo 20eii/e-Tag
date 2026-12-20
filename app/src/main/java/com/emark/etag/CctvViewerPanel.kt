@@ -39,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
+import java.util.concurrent.atomic.AtomicReference
 
 private val ViewerPanelBg = Color(0xFF0B1422)
 private val ViewerPanelAccent = Color(0xFF45D6E8)
@@ -149,22 +150,22 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                 requestTimeoutJob = null
                                 val sessionId = request.sessionId
                                 if (sessionId != null && call == null) {
-                                    lateinit var controller: CctvCallController
-                                    controller = CctvCallController(
+                                    val controllerRef = AtomicReference<CctvCallController?>()
+                                    val controller = CctvCallController(
                                         context = context,
                                         repository = signaling,
                                         scope = scope,
                                         onStatus = { message ->
-                                            if (call === controller && requestId == id) status = message
+                                            if (call === controllerRef.get() && requestId == id) status = message
                                         },
                                         onRemoteVideoTrack = { track ->
-                                            if (call === controller && requestId == id) {
+                                            if (call === controllerRef.get() && requestId == id) {
                                                 remoteTrack = track
                                                 status = "CCTV TERHUBUNG"
                                             }
                                         },
                                         onError = onError@{ error ->
-                                            if (call !== controller || requestId != id) return@onError
+                                            if (call !== controllerRef.get() || requestId != id) return@onError
                                             requestListener?.remove()
                                             requestListener = null
                                             call = null
@@ -175,7 +176,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                             scheduleRetry()
                                         },
                                         onSessionEnded = onSessionEnded@{
-                                            if (call !== controller || requestId != id) return@onSessionEnded
+                                            if (call !== controllerRef.get() || requestId != id) return@onSessionEnded
                                             requestListener?.remove()
                                             requestListener = null
                                             call = null
@@ -186,6 +187,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                             scheduleRetry()
                                         }
                                     )
+                                    controllerRef.set(controller)
                                     call = controller
                                     controller.joinAsViewer(sessionId)
                                     status = "Permintaan diterima. Menghubungkan video…"
