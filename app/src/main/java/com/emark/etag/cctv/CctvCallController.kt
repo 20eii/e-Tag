@@ -47,6 +47,7 @@ class CctvCallController(
     private val pendingCandidates = mutableListOf<CctvSignalingRepository.IceCandidate>()
     // ICE ufrag, not callback timing, is the source of truth for candidate generation.
     private val localIceRevisionByUfrag = mutableMapOf<String, Int>()
+    private val pendingLocalCandidates = mutableListOf<Pair<WebRtcIceCandidate, Boolean>>()
     private val remoteIceUfragByRevision = mutableMapOf<Int, String>()
     @Volatile private var closed = false
     @Volatile private var disconnectJob: Job? = null
@@ -122,7 +123,7 @@ class CctvCallController(
                         fail(IllegalStateException("SDP offer kamera tidak memiliki ICE ufrag."))
                         return@createOffer
                     }
-                    synchronized(candidateLock) { localIceRevisionByUfrag[localUfrag] = revision }
+                    registerLocalIceGeneration(localUfrag, revision)
                     scope.launch {
                         if (closed) return@launch
                         runCatching { repository.publishOffer(id, sdp, revision) }
@@ -227,6 +228,7 @@ class CctvCallController(
         synchronized(candidateLock) {
             pendingCandidates.clear()
             localIceRevisionByUfrag.clear()
+            pendingLocalCandidates.clear()
             remoteIceUfragByRevision.clear()
         }
         disconnectJob?.cancel()
@@ -350,8 +352,37 @@ class CctvCallController(
         // absent or unknown, discard it rather than assigning a possibly newer revision.
         val candidateUfrag = extractCandidateIceUfrag(candidate.sdp) ?: return
         val candidateRevision = synchronized(candidateLock) {
-            localIceRevisionByUfrag[candidateUfrag]
+            localIceRevisionByUfrag[candidateUfrag] ?: run {
+                // ICE callbacks can arrive before setLocalDescription completes and
+                // before its SDP ufrag is registered. Keep them until that mapping exists.
+                if (pendingLocalCandidates.size < 256) {
+                    pendingLocalCandidates.add(candidate to fromCamera)
+                }
+                null
+            }
         } ?: return
+        persistLocalCandidate(id, fromCamera, candidate, candidateUfrag, candidateRevision)
+    }
+
+    private fun registerLocalIceGeneration(ufrag: String, revision: Int) {
+        val ready = synchronized(candidateLock) {
+            localIceRevisionByUfrag[ufrag] = revision
+            pendingLocalCandidates.filter { extractCandidateIceUfrag(it.first.sdp) == ufrag }
+                .also { pendingLocalCandidates.removeAll(it.toSet()) }
+        }
+        val id = sessionId ?: return
+        ready.forEach { (candidate, fromCamera) ->
+            persistLocalCandidate(id, fromCamera, candidate, ufrag, revision)
+        }
+    }
+
+    private fun persistLocalCandidate(
+        id: String,
+        fromCamera: Boolean,
+        candidate: WebRtcIceCandidate,
+        ufrag: String,
+        revision: Int
+    ) {
         scope.launch {
             if (closed) return@launch
             runCatching {
@@ -363,8 +394,8 @@ class CctvCallController(
                         candidate.sdp,
                         candidate.sdpMid,
                         candidate.sdpMLineIndex,
-                        candidateRevision,
-                        candidateUfrag
+                        revision,
+                        ufrag
                     )
                 )
             }.onFailure { if (!closed) fail(it) }
@@ -391,7 +422,7 @@ class CctvCallController(
             remoteDescriptionReady = true
             val expectedUfrag = remoteIceUfragByRevision[revision]
             pendingCandidates.filter { it.revision == revision && it.ufrag == expectedUfrag }
-                .also { pendingCandidates.clear() }
+                .also { matching -> pendingCandidates.removeAll(matching.toSet()) }
         }
         queued.forEach(::addCandidateNow)
     }
