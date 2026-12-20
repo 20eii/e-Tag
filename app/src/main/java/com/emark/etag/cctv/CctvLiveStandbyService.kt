@@ -83,7 +83,13 @@ class CctvLiveStandbyService : LifecycleService() {
                         if (!stopped) runCatching { signaling.publishCameraPresence(true) }
                     }
                 }
-                requestListener = signaling.observeRequestsForCamera { requests ->
+                requestListener = signaling.observeRequestsForCamera(
+                    onError = { error ->
+                        if (!stopped) {
+                            updateNotification("CCTV siaga, tetapi gagal membaca permintaan viewer: $error")
+                        }
+                    }
+                ) { requests ->
                     if (stopped) return@observeRequestsForCamera
                     // Keep the full pending snapshot. Requests that arrived while another
                     // viewer was connected must be picked up when that session ends.
