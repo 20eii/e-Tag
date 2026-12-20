@@ -382,6 +382,17 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                     },
                     update = { renderer = it }
                 )
+                // SurfaceViewRenderer owns native EGL resources; release it when the
+                // viewer panel leaves composition, after the video sink is detached.
+                DisposableEffect(renderer) {
+                    val view = renderer
+                    onDispose {
+                        if (view != null) {
+                            runCatching { view.release() }
+                            if (renderer === view) renderer = null
+                        }
+                    }
+                }
                 DisposableEffect(remoteTrack, renderer) {
                     val track = remoteTrack
                     val view = renderer
