@@ -45,6 +45,9 @@ class CctvCallController(
     @Volatile private var restartTimeoutJob: Job? = null
     private val candidateLock = Any()
     private val pendingCandidates = mutableListOf<CctvSignalingRepository.IceCandidate>()
+    // ICE ufrag, not callback timing, is the source of truth for candidate generation.
+    private val localIceRevisionByUfrag = mutableMapOf<String, Int>()
+    private val remoteIceUfragByRevision = mutableMapOf<Int, String>()
     @Volatile private var closed = false
     @Volatile private var disconnectJob: Job? = null
     @Volatile private var lastIceState: PeerConnection.IceConnectionState? = null
@@ -93,14 +96,20 @@ class CctvCallController(
                         session.answerRevision == currentRevision &&
                         session.answerRevision > lastRemoteDescriptionRevision &&
                         session.answerRevision != applyingRemoteDescriptionRevision) {
-                        applyingRemoteDescriptionRevision = session.answerRevision
+                        val answerRevision = session.answerRevision
+                        val answerUfrag = extractSdpIceUfrag(answer) ?: run {
+                            fail(IllegalStateException("SDP jawaban viewer tidak memiliki ICE ufrag."))
+                            return@observeSession
+                        }
+                        synchronized(candidateLock) { remoteIceUfragByRevision[answerRevision] = answerUfrag }
+                        applyingRemoteDescriptionRevision = answerRevision
                         peer?.setRemoteDescription(isOffer = false, sdp = answer) {
-                            lastRemoteDescriptionRevision = session.answerRevision
+                            lastRemoteDescriptionRevision = answerRevision
                             applyingRemoteDescriptionRevision = -1
                             restartTimeoutJob?.cancel()
                             restartTimeoutJob = null
                             restartInFlight = false
-                            flushPendingCandidates()
+                            flushPendingCandidates(answerRevision)
                             onStatus("Jawaban viewer diterima. Menghubungkan video…")
                         }
                     }
@@ -108,9 +117,15 @@ class CctvCallController(
                 if (closed) return@launch
                 peer?.createOffer { sdp ->
                     if (closed) return@createOffer
+                    val revision = currentRevision
+                    val localUfrag = extractSdpIceUfrag(sdp) ?: run {
+                        fail(IllegalStateException("SDP offer kamera tidak memiliki ICE ufrag."))
+                        return@createOffer
+                    }
+                    synchronized(candidateLock) { localIceRevisionByUfrag[localUfrag] = revision }
                     scope.launch {
                         if (closed) return@launch
-                        runCatching { repository.publishOffer(id, sdp, currentRevision) }
+                        runCatching { repository.publishOffer(id, sdp, revision) }
                             .onSuccess {
                                 if (closed) {
                                     runCatching { repository.closeSessionAsync(id) }
@@ -165,10 +180,16 @@ class CctvCallController(
                     if (updated.status == "offer_ready" &&
                         revision > lastRemoteDescriptionRevision &&
                         revision != applyingRemoteDescriptionRevision) {
+                        val offerUfrag = extractSdpIceUfrag(offer) ?: run {
+                            fail(IllegalStateException("SDP offer kamera tidak memiliki ICE ufrag."))
+                            return@observeSession
+                        }
                         currentRevision = revision
                         applyingRemoteDescriptionRevision = revision
                         synchronized(candidateLock) {
                             remoteDescriptionReady = false
+                            remoteIceUfragByRevision[revision] = offerUfrag
+                            remoteIceUfragByRevision.keys.removeAll { it < revision }
                             pendingCandidates.removeAll { it.revision < revision }
                         }
                         peer?.setRemoteDescription(isOffer = true, sdp = offer) {
@@ -178,6 +199,11 @@ class CctvCallController(
                             if (closed) return@setRemoteDescription
                             peer?.createAnswer { answer ->
                                 if (closed) return@createAnswer
+                                val localUfrag = extractSdpIceUfrag(answer) ?: run {
+                                    fail(IllegalStateException("SDP answer viewer tidak memiliki ICE ufrag."))
+                                    return@createAnswer
+                                }
+                                synchronized(candidateLock) { localIceRevisionByUfrag[localUfrag] = revision }
                                 scope.launch {
                                     if (closed) return@launch
                                     runCatching { repository.publishAnswer(id, answer, revision) }
@@ -198,7 +224,11 @@ class CctvCallController(
     fun close(closeRemoteSession: Boolean = false) {
         if (closed) return
         closed = true
-        synchronized(candidateLock) { pendingCandidates.clear() }
+        synchronized(candidateLock) {
+            pendingCandidates.clear()
+            localIceRevisionByUfrag.clear()
+            remoteIceUfragByRevision.clear()
+        }
         disconnectJob?.cancel()
         disconnectJob = null
         restartTimeoutJob?.cancel()
@@ -297,6 +327,11 @@ class CctvCallController(
         }
         activePeer.createIceRestartOffer { sdp ->
             if (closed || currentRevision != revision) return@createIceRestartOffer
+            val localUfrag = extractSdpIceUfrag(sdp) ?: run {
+                fail(IllegalStateException("SDP ICE restart tidak memiliki ICE ufrag."))
+                return@createIceRestartOffer
+            }
+            synchronized(candidateLock) { localIceRevisionByUfrag[localUfrag] = revision }
             scope.launch {
                 runCatching { repository.publishOffer(id, sdp, revision) }
                     .onSuccess { if (!closed) onStatus("ICE restart dikirim. Menunggu jawaban viewer…") }
@@ -311,7 +346,12 @@ class CctvCallController(
         // Reading currentRevision later inside the coroutine can mislabel a queued
         // candidate if an ICE restart advances the revision before the coroutine runs.
         val id = sessionId ?: return
-        val candidateRevision = currentRevision
+        // WebRTC includes the ICE username fragment in candidate SDP. If it is
+        // absent or unknown, discard it rather than assigning a possibly newer revision.
+        val candidateUfrag = extractCandidateIceUfrag(candidate.sdp) ?: return
+        val candidateRevision = synchronized(candidateLock) {
+            localIceRevisionByUfrag[candidateUfrag]
+        } ?: return
         scope.launch {
             if (closed) return@launch
             runCatching {
@@ -323,7 +363,8 @@ class CctvCallController(
                         candidate.sdp,
                         candidate.sdpMid,
                         candidate.sdpMLineIndex,
-                        candidateRevision
+                        candidateRevision,
+                        candidateUfrag
                     )
                 )
             }.onFailure { if (!closed) fail(it) }
@@ -334,7 +375,9 @@ class CctvCallController(
         val applyNow = synchronized(candidateLock) {
             if (closed) return
             if (candidate.revision < currentRevision) return
-            if (!remoteDescriptionReady || candidate.revision > currentRevision) {
+            val expectedUfrag = remoteIceUfragByRevision[candidate.revision]
+            if (expectedUfrag != null && candidate.ufrag != expectedUfrag) return
+            if (!remoteDescriptionReady || candidate.revision > currentRevision || expectedUfrag == null) {
                 pendingCandidates.add(candidate)
                 false
             } else true
@@ -342,11 +385,12 @@ class CctvCallController(
         if (applyNow) addCandidateNow(candidate)
     }
 
-    private fun flushPendingCandidates() {
+    private fun flushPendingCandidates(revision: Int) {
         val queued = synchronized(candidateLock) {
-            if (closed) return
+            if (closed || revision != currentRevision) return
             remoteDescriptionReady = true
-            pendingCandidates.filter { it.revision == currentRevision }
+            val expectedUfrag = remoteIceUfragByRevision[revision]
+            pendingCandidates.filter { it.revision == revision && it.ufrag == expectedUfrag }
                 .also { pendingCandidates.clear() }
         }
         queued.forEach(::addCandidateNow)
@@ -377,3 +421,10 @@ class CctvCallController(
         PeerConnection.IceConnectionState.CLOSED -> "Koneksi CCTV ditutup."
     }
 }
+
+
+private fun extractSdpIceUfrag(sdp: String): String? =
+    Regex("(?m)^a=ice-ufrag:([^\\r\\n]+)").find(sdp)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+
+private fun extractCandidateIceUfrag(candidateSdp: String): String? =
+    Regex("(?:^|\\\\s)ufrag\\\\s+([^\\\\s]+)").find(candidateSdp)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
