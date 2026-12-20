@@ -73,10 +73,15 @@ class CctvSignalingRepository(
         ))
     }
 
-    fun observeCameraPresence(ownerUid: String, onChange: (Boolean?, Long?) -> Unit): ListenerRegistration {
+    fun observeCameraPresence(
+        ownerUid: String,
+        onError: ((String) -> Unit)? = null,
+        onChange: (Boolean?, Long?) -> Unit
+    ): ListenerRegistration {
         require(ownerUid.isNotBlank())
         return firestore.collection(PRESENCE).document(ownerUid).addSnapshotListener { snapshot, error ->
             if (error != null) {
+                onError?.invoke(error.localizedMessage ?: "Gagal membaca status kamera.")
                 onChange(null, null)
                 return@addSnapshotListener
             }
@@ -137,13 +142,23 @@ class CctvSignalingRepository(
     }
 
     /** Camera-side foreground service listens only for requests addressed to its own UID. */
-    fun observeRequestsForCamera(onRequests: (List<ViewerRequest>) -> Unit): ListenerRegistration {
+    fun observeRequestsForCamera(
+        onError: ((String) -> Unit)? = null,
+        onRequests: (List<ViewerRequest>) -> Unit
+    ): ListenerRegistration {
         val ownerUid = auth.currentUser?.uid ?: error("Login Firebase diperlukan.")
         return firestore.collection(REQUESTS).whereEqualTo("ownerUid", ownerUid)
             .whereEqualTo("status", REQUEST_PENDING)
             .whereGreaterThan("expiresAt", com.google.firebase.Timestamp.now())
             .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
+                if (error != null) {
+                    onError?.invoke(error.localizedMessage ?: "Gagal memantau permintaan CCTV.")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) {
+                    onError?.invoke("Data permintaan CCTV tidak tersedia.")
+                    return@addSnapshotListener
+                }
                 onRequests(snapshot.documents.mapNotNull { doc ->
                     val owner = doc.getString("ownerUid") ?: return@mapNotNull null
                     val viewer = doc.getString("viewerUid") ?: return@mapNotNull null
@@ -240,9 +255,16 @@ class CctvSignalingRepository(
         }.awaitResult()
     }
 
-    fun observeViewerRequest(requestId: String, onChange: (ViewerRequest?) -> Unit): ListenerRegistration {
+    fun observeViewerRequest(
+        requestId: String,
+        onError: ((String) -> Unit)? = null,
+        onChange: (ViewerRequest?) -> Unit
+    ): ListenerRegistration {
         return firestore.collection(REQUESTS).document(requestId).addSnapshotListener { snapshot, error ->
-            if (error != null) return@addSnapshotListener
+            if (error != null) {
+                onError?.invoke(error.localizedMessage ?: "Gagal membaca respons kamera.")
+                return@addSnapshotListener
+            }
             val owner = snapshot?.getString("ownerUid") ?: return@addSnapshotListener onChange(null)
             val viewer = snapshot.getString("viewerUid") ?: return@addSnapshotListener onChange(null)
             onChange(ViewerRequest(snapshot.id, owner, viewer, snapshot.getString("status") ?: REQUEST_PENDING,
