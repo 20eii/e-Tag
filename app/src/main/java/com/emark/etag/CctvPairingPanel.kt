@@ -77,22 +77,23 @@ fun CctvPairingPanel() {
 
     LaunchedEffect(Unit) {
         runCatching {
+            // Establish one stable anonymous Firebase identity before registering
+            // either listener. Starting both observers concurrently can race two
+            // anonymous sign-in attempts and leave the viewer query on a stale UID.
+            repository.ensureSignedIn()
             pairedListener = repository.observePairedDevices { devices ->
                 pairedDevices.clear()
                 pairedDevices.addAll(devices)
             }
-        }.onFailure {
-            status = "Gagal menyiapkan daftar perangkat: ${it.localizedMessage ?: "Firebase error"}"
-        }
-    }
-    LaunchedEffect(Unit) {
-        runCatching {
             cameraListener = repository.observePairedCameras { cameras ->
                 pairedCameras.clear()
                 pairedCameras.addAll(cameras)
+                if (cameras.isNotEmpty()) {
+                    status = "HP kamera tertaut siap digunakan. Tekan LIHAT CCTV."
+                }
             }
         }.onFailure {
-            status = "Gagal memuat daftar HP kamera: ${it.localizedMessage ?: "Firebase error"}"
+            status = "Gagal memuat perangkat tertaut: ${it.localizedMessage ?: "Firebase error"}"
         }
     }
     DisposableEffect(Unit) { onDispose { pairedListener?.remove(); cameraListener?.remove() } }
