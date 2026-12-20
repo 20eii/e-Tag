@@ -156,10 +156,19 @@ service cloud.firestore {
 
       // Session metadata is readable only while the exact device pair remains active.
       // A closed session remains readable so both endpoints receive the close event.
-      allow get, list: if isParticipant()
+      allow get: if isParticipant()
         && resource.data.expiresAt > request.time
         && (paired(resource.data.ownerUid, resource.data.viewerUid)
           || resource.data.status == 'closed');
+
+      // The camera owner may enumerate only its own session documents after
+      // revocation so revokeViewer() can close sessions and scrub SDP.
+      // Viewer reads remain gated by the active pair or the closed state.
+      allow list: if (isParticipant()
+          && resource.data.expiresAt > request.time
+          && (paired(resource.data.ownerUid, resource.data.viewerUid)
+            || resource.data.status == 'closed'))
+        || (request.auth != null && resource.data.ownerUid == request.auth.uid);
 
       allow update: if isParticipant()
         && request.resource.data.keys().hasOnly(['ownerUid','viewerUid','status','createdAt','updatedAt','expiresAt','offerSdp','answerSdp'])
