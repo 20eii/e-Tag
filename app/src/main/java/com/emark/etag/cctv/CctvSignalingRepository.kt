@@ -312,12 +312,15 @@ class CctvSignalingRepository(
     private suspend fun updateSession(sessionId: String, values: Map<String, Any?>) {
         val uid = requireUid()
         val ref = firestore.collection(SESSIONS).document(sessionId)
-        val snapshot = ref.get().awaitResult()
-        check(snapshot.exists() && (snapshot.getString("ownerUid") == uid || snapshot.getString("viewerUid") == uid)) {
-            "Tidak memiliki akses ke sesi CCTV."
-        }
-        check(snapshot.getString("status") != CLOSED) { "Sesi CCTV sudah ditutup." }
-        ref.update(values).awaitResult()
+        firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(ref)
+            check(snapshot.exists() &&
+                (snapshot.getString("ownerUid") == uid || snapshot.getString("viewerUid") == uid)
+            ) { "Tidak memiliki akses ke sesi CCTV." }
+            check(snapshot.getString("status") != CLOSED) { "Sesi CCTV sudah ditutup." }
+            transaction.update(ref, values)
+            true
+        }.awaitResult()
     }
 
     private suspend fun requireUid(): String =
