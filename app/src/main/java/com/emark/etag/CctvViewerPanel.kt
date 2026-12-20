@@ -59,7 +59,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     var requestListener by remember { mutableStateOf<ListenerRegistration?>(null) }
     var call by remember { mutableStateOf<CctvCallController?>(null) }
     var remoteTrack by remember { mutableStateOf<VideoTrack?>(null) }
-    var status by remember { mutableStateOf("Pilih HP kamera tertaut, lalu tekan Lihat CCTV.") }
+    var status by remember { mutableStateOf("Kamera tertaut siap ditonton.") }
     var busy by remember { mutableStateOf(false) }
     var selectedOwnerUid by remember { mutableStateOf<String?>(null) }
     var retryArmed by remember { mutableStateOf(false) }
@@ -319,7 +319,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
             }
         }
         clearCurrentAttempt(closeRemote = true)
-        status = "Koneksi CCTV ditutup."
+        status = "Tayangan dihentikan."
     }
 
     DisposableEffect(connectivity) {
@@ -392,12 +392,12 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
         shape = RoundedCornerShape(16.dp)
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("REMOTE CCTV • VIEWER", color = ViewerPanelAccent, fontSize = 12.sp)
+            Text("KAMERA TERTAUT", color = ViewerPanelAccent, fontSize = 12.sp)
             cameras.forEach { camera ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("HP kamera: ${camera.ownerUid.take(12)}…", color = Color.White, fontSize = 12.sp)
-                        Text("Perangkat tertaut", color = ViewerPanelMuted, fontSize = 11.sp)
+                        Text("Kamera saya", color = Color.White, fontSize = 13.sp)
+                        Text("Siap untuk tayangan langsung", color = ViewerPanelMuted, fontSize = 11.sp)
                     }
                     Button(
                         enabled = !busy && call == null && requestId == null,
@@ -405,7 +405,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                             retryArmed = true
                             startRequest(camera.ownerUid)
                         }
-                    ) { Text("LIHAT CCTV") }
+                    ) { Text("LIHAT LIVE") }
                 }
             }
             if (remoteTrack != null && call != null) {
@@ -432,7 +432,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
             Text(status, color = ViewerPanelMuted, fontSize = 12.sp)
             if (requestId != null || call != null || retryArmed) {
                 OutlinedButton(onClick = { stopViewer() }, modifier = Modifier.fillMaxWidth()) {
-                    Text("HENTIKAN LIHAT CCTV")
+                    Text("HENTIKAN")
                 }
             }
         }
