@@ -576,34 +576,36 @@ fun CctvCameraScreen() {
             shape = RoundedCornerShape(18.dp)
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("CCTV REMOTE • TANPA REKAMAN LOKAL", color = CctvCyan,
+                Text("PERANGKAT INI SEBAGAI KAMERA", color = CctvCyan,
                     style = MaterialTheme.typography.labelLarge)
                 Text(
-                    if (remoteStandby) "Mode standby remote aktif. Kamera siap menerima permintaan dari perangkat tertaut."
-                    else "Aktifkan agar perangkat tertaut dapat meminta tayangan langsung. Tidak membuat file MP4.",
+                    if (remoteStandby) "Kamera siap. HP pemantau dapat menekan LIHAT LIVE kapan saja."
+                    else "Aktifkan kamera remote agar HP tertaut dapat melihat tayangan langsung. Tidak ada rekaman yang disimpan.",
                     color = CctvMuted, style = MaterialTheme.typography.bodySmall
                 )
                 Button(
                     onClick = {
-                        val cameraGranted = ContextCompat.checkSelfPermission(
-                            context, Manifest.permission.CAMERA
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!cameraGranted) {
-                            remoteCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                        } else if (Build.VERSION.SDK_INT >= 33 &&
-                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                            remoteNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else startRemoteStandby()
+                        if (remoteStandby) {
+                            stopRemoteStandby()
+                        } else {
+                            val cameraGranted = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!cameraGranted) {
+                                remoteCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            } else if (Build.VERSION.SDK_INT >= 33 &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                remoteNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else startRemoteStandby()
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !remoteStandby && !monitoring && !isRecording,
-                    colors = ButtonDefaults.buttonColors(containerColor = CctvCyan, contentColor = Color(0xFF080D18))
-                ) { Text("AKTIFKAN CCTV REMOTE") }
-                OutlinedButton(
-                    onClick = { stopRemoteStandby() },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = remoteStandby
-                ) { Text("HENTIKAN CCTV REMOTE", color = CctvRed) }
+                    enabled = (remoteStandby || (!monitoring && !isRecording)),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (remoteStandby) CctvRed else CctvCyan,
+                        contentColor = if (remoteStandby) Color.White else Color(0xFF080D18)
+                    )
+                ) { Text(if (remoteStandby) "HENTIKAN CCTV" else "AKTIFKAN CCTV") }
             }
         }
 
