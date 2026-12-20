@@ -66,22 +66,28 @@ class CctvLiveStandbyService : LifecycleService() {
                     if (request.id == activeRequestId) return@observeRequestsForCamera
                     activeRequestId = request.id
                     updateNotification("Permintaan viewer diterima • menyiapkan video…")
-                    val call = CctvCallController(
+                    lateinit var call: CctvCallController
+                    call = CctvCallController(
                         context = this@CctvLiveStandbyService,
                         repository = signaling,
                         scope = lifecycleScope,
-                        onStatus = ::updateNotification,
+                        onStatus = { message ->
+                            if (!stopped && activeCall === call) updateNotification(message)
+                        },
                         onRemoteVideoTrack = { },
                         onError = { message ->
-                            updateNotification("Koneksi CCTV gagal: $message")
-                            activeCall?.close(closeRemoteSession = true)
-                            activeCall = null
-                            activeRequestId = null
+                            if (activeCall === call) {
+                                if (!stopped) updateNotification("Koneksi CCTV gagal: $message")
+                                activeCall = null
+                                if (activeRequestId == request.id) activeRequestId = null
+                            }
                         },
                         onSessionEnded = {
-                            activeCall = null
-                            activeRequestId = null
-                            updateNotification("CCTV remote aktif • menunggu permintaan viewer")
+                            if (activeCall === call) {
+                                activeCall = null
+                                if (activeRequestId == request.id) activeRequestId = null
+                                if (!stopped) updateNotification("CCTV remote aktif • menunggu permintaan viewer")
+                            }
                         }
                     )
                     activeCall = call
