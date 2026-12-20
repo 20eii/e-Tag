@@ -379,25 +379,42 @@ class CctvCallController(
         val id = sessionId ?: return
         // WebRTC includes the ICE username fragment in candidate SDP. If it is
         // absent or unknown, discard it rather than assigning a possibly newer revision.
-        val candidateUfrag = extractCandidateIceUfrag(candidate.sdp) ?: return
-        val candidateRevision = synchronized(candidateLock) {
-            localIceRevisionByUfrag[candidateUfrag] ?: run {
-                // ICE callbacks can arrive before setLocalDescription completes and
-                // before its SDP ufrag is registered. Keep them until that mapping exists.
+        // Recent WebRTC SDKs expose the ICE generation separately from candidate SDP.
+        // Prefer that authoritative field; older/interop candidates may still carry
+        // the ufrag as an SDP extension.
+        val candidateUfrag = candidate.usernameFragment
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: extractCandidateIceUfrag(candidate.sdp)
+        val resolved = synchronized(candidateLock) {
+            val resolvedUfrag = candidateUfrag
+                ?: localIceRevisionByUfrag.keys.lastOrNull()
+            val revision = resolvedUfrag?.let(localIceRevisionByUfrag::get)
+            if (resolvedUfrag == null || revision == null) {
+                // ICE callbacks may arrive before setLocalDescription completes.
+                // Queue candidates without a generation and bind them when the
+                // matching local SDP generation is registered.
                 if (pendingLocalCandidates.size < 256) {
                     pendingLocalCandidates.add(candidate to fromCamera)
                 }
                 null
-            }
+            } else Triple(resolvedUfrag, revision, candidate)
         } ?: return
-        persistLocalCandidate(id, fromCamera, candidate, candidateUfrag, candidateRevision)
+        persistLocalCandidate(id, fromCamera, resolved.third, resolved.first, resolved.second)
     }
 
     private fun registerLocalIceGeneration(ufrag: String, revision: Int) {
         val ready = synchronized(candidateLock) {
             localIceRevisionByUfrag[ufrag] = revision
-            pendingLocalCandidates.filter { extractCandidateIceUfrag(it.first.sdp) == ufrag }
-                .also { pendingLocalCandidates.removeAll(it.toSet()) }
+            pendingLocalCandidates.filter { (candidate, _) ->
+                val candidateGeneration = candidate.usernameFragment
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: extractCandidateIceUfrag(candidate.sdp)
+                // Per JSEP, when a candidate omits its ufrag it belongs to the
+                // most recently installed local ICE generation.
+                candidateGeneration == null || candidateGeneration == ufrag
+            }.also { matching -> pendingLocalCandidates.removeAll(matching.toSet()) }
         }
         val id = sessionId ?: return
         ready.forEach { (candidate, fromCamera) ->
