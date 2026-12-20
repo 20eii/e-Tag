@@ -310,9 +310,16 @@ class CctvSignalingRepository(
         return session
     }
 
-    fun observeSession(sessionId: String, onChange: (Session?) -> Unit): ListenerRegistration =
+    fun observeSession(
+        sessionId: String,
+        onError: ((String) -> Unit)? = null,
+        onChange: (Session?) -> Unit
+    ): ListenerRegistration =
         firestore.collection(SESSIONS).document(sessionId).addSnapshotListener { snapshot, error ->
-            if (error != null) return@addSnapshotListener
+            if (error != null) {
+                onError?.invoke(error.localizedMessage ?: "Gagal membaca signaling sesi CCTV.")
+                return@addSnapshotListener
+            }
             onChange(snapshot?.toSession())
         }
 
@@ -380,12 +387,17 @@ class CctvSignalingRepository(
     fun observeIceCandidates(
         sessionId: String,
         fromCamera: Boolean,
+        onError: ((String) -> Unit)? = null,
         onCandidate: (IceCandidate) -> Unit
     ): ListenerRegistration {
         val collection = if (fromCamera) VIEWER_CANDIDATES else CAMERA_CANDIDATES
         return firestore.collection(SESSIONS).document(sessionId).collection(collection)
             .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
+                if (error != null) {
+                    onError?.invoke(error.localizedMessage ?: "Gagal membaca ICE candidate CCTV.")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
                 snapshot.documentChanges.forEach { change ->
                     val doc = change.document
                     val sdp = doc.getString("sdp") ?: return@forEach
