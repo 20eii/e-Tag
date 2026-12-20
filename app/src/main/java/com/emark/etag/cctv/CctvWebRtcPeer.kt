@@ -29,6 +29,7 @@ class CctvWebRtcPeer(
     private val onLocalIceCandidate: (WebRtcIceCandidate) -> Unit,
     private val onRemoteVideoTrack: (VideoTrack) -> Unit,
     private val onConnectionState: (PeerConnection.IceConnectionState) -> Unit,
+    private val onDiagnostics: (String) -> Unit,
     private val onError: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
@@ -58,16 +59,25 @@ class CctvWebRtcPeer(
                 continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             }
             peer = createdFactory.createPeerConnection(configuration, object : PeerConnection.Observer {
-                override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+                override fun onSignalingChange(state: PeerConnection.SignalingState) {
+                    if (!closed.get()) onDiagnostics("SIGNALING_$state")
+                }
                 override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
                     if (!closed.get()) onConnectionState(state)
                 }
                 override fun onStandardizedIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
-                override fun onConnectionChange(state: PeerConnection.PeerConnectionState) = Unit
+                override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+                    if (!closed.get()) onDiagnostics("PEER_$state")
+                }
                 override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = Unit
+                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+                    if (!closed.get()) onDiagnostics("GATHERING_$state")
+                }
                 override fun onIceCandidate(candidate: WebRtcIceCandidate) {
-                    if (!closed.get()) onLocalIceCandidate(candidate)
+                    if (!closed.get()) {
+                        onDiagnostics("LOCAL_ICE_CANDIDATE")
+                        onLocalIceCandidate(candidate)
+                    }
                 }
                 override fun onIceCandidatesRemoved(candidates: Array<WebRtcIceCandidate>) = Unit
                 override fun onAddStream(stream: org.webrtc.MediaStream) {
@@ -77,10 +87,16 @@ class CctvWebRtcPeer(
                 override fun onDataChannel(channel: org.webrtc.DataChannel) = Unit
                 override fun onRenegotiationNeeded() = Unit
                 override fun onAddTrack(receiver: org.webrtc.RtpReceiver, mediaStreams: Array<out org.webrtc.MediaStream>) {
-                    if (!closed.get()) (receiver.track() as? VideoTrack)?.let(onRemoteVideoTrack)
+                    if (!closed.get()) (receiver.track() as? VideoTrack)?.let {
+                        onDiagnostics("REMOTE_VIDEO_TRACK_ADDED")
+                        onRemoteVideoTrack(it)
+                    }
                 }
                 override fun onTrack(transceiver: org.webrtc.RtpTransceiver) {
-                    if (!closed.get()) (transceiver.receiver.track() as? VideoTrack)?.let(onRemoteVideoTrack)
+                    if (!closed.get()) (transceiver.receiver.track() as? VideoTrack)?.let {
+                        onDiagnostics("REMOTE_VIDEO_TRACK_RECEIVED")
+                        onRemoteVideoTrack(it)
+                    }
                 }
             }) ?: error("WebRTC PeerConnection gagal dibuat.")
 
