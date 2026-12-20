@@ -158,11 +158,11 @@ fun CctvCameraScreen() {
                 Button(
                     onClick = {
                         if (remoteStandby) {
+                            status = "Menghentikan CCTV remote…"
                             context.startService(
                                 Intent(context, CctvLiveStandbyService::class.java)
                                     .setAction(CctvLiveStandbyService.ACTION_STOP)
                             )
-                            remoteStandby = false
                         } else requestCameraAndNotifications()
                     },
                     modifier = Modifier.fillMaxWidth(),
