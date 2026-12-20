@@ -51,6 +51,42 @@ class CctvSignalingRepository(
     fun currentUid(): String = auth.currentUser?.uid
         ?: error("Login Firebase diperlukan sebelum mengakses CCTV.")
 
+    /**
+     * Camera standby presence. The document is keyed by camera UID; reads are
+     * restricted by Firestore rules to that owner and currently paired viewers.
+     */
+    suspend fun publishCameraPresence(standby: Boolean) {
+        val ownerUid = requireUid()
+        firestore.collection(PRESENCE).document(ownerUid).set(mapOf(
+            "ownerUid" to ownerUid,
+            "standby" to standby,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )).awaitResult()
+    }
+
+    fun publishCameraPresenceAsync(standby: Boolean) {
+        val ownerUid = auth.currentUser?.uid ?: return
+        firestore.collection(PRESENCE).document(ownerUid).set(mapOf(
+            "ownerUid" to ownerUid,
+            "standby" to standby,
+            "updatedAt" to FieldValue.serverTimestamp()
+        ))
+    }
+
+    fun observeCameraPresence(ownerUid: String, onChange: (Boolean?) -> Unit): ListenerRegistration {
+        require(ownerUid.isNotBlank())
+        return firestore.collection(PRESENCE).document(ownerUid).addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                onChange(null)
+                return@addSnapshotListener
+            }
+            val updatedAt = snapshot?.getTimestamp("updatedAt")?.toDate()?.time
+            val fresh = updatedAt != null && System.currentTimeMillis() - updatedAt <= PRESENCE_TTL_MS
+            onChange(snapshot?.exists() == true && snapshot.getString("ownerUid") == ownerUid
+                && snapshot.getBoolean("standby") == true && fresh)
+        }
+    }
+
     /** Both participants can observe the durable pair tombstone after revocation. */
     fun observePairStatus(ownerUid: String, viewerUid: String, onActive: (Boolean?) -> Unit): ListenerRegistration {
         require(ownerUid.isNotBlank() && viewerUid.isNotBlank() && ownerUid != viewerUid)
@@ -388,6 +424,8 @@ class CctvSignalingRepository(
 
     private companion object {
         const val PAIRS = "cctv_pairs"
+        const val PRESENCE = "cctv_presence"
+        const val PRESENCE_TTL_MS = 60_000L
         const val SESSIONS = "cctv_sessions"
         const val REQUESTS = "cctv_requests"
         const val REQUEST_PENDING = "pending"
