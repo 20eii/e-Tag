@@ -53,11 +53,29 @@ class CctvSignalingRepository(
             "Perangkat kamera belum tertaut."
         }
         val id = UUID.randomUUID().toString()
-        firestore.collection(REQUESTS).document(id).set(mapOf(
+        val requestWrite = firestore.collection(REQUESTS).document(id).set(mapOf(
             "ownerUid" to ownerUid, "viewerUid" to viewerUid, "status" to REQUEST_PENDING,
             "sessionId" to null, "createdAt" to FieldValue.serverTimestamp(),
             "expiresAt" to com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + REQUEST_TTL_MS))
-        )).awaitResult()
+        ))
+        try {
+            requestWrite.awaitResult()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            // The viewer screen may be disposed while Firestore is still committing
+            // the request. Cancel only after the write succeeds, otherwise a fast
+            // cancellation transaction could run before the request document exists.
+            requestWrite.addOnSuccessListener {
+                runCatching { cancelViewerRequestAsync(id) }
+                    .onSuccess { task ->
+                        task.addOnSuccessListener { result ->
+                            if (result.status == REQUEST_ACCEPTED && !result.sessionId.isNullOrBlank()) {
+                                runCatching { closeSessionAsync(result.sessionId) }
+                            }
+                        }
+                    }
+            }
+            throw cancelled
+        }
         return id
     }
 
