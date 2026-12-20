@@ -53,6 +53,7 @@ fun CctvPairingPanel() {
     var code by remember { mutableStateOf<PairingRepository.PairingCode?>(null) }
     var status by remember { mutableStateOf("Perangkat tertaut akan muncul otomatis di sini.") }
     var busy by remember { mutableStateOf(false) }
+    var loadingCameras by remember { mutableStateOf(true) }
     var showPairingTools by remember { mutableStateOf(false) }
     var pairedListener by remember { mutableStateOf<ListenerRegistration?>(null) }
     var cameraListener by remember { mutableStateOf<ListenerRegistration?>(null) }
@@ -83,18 +84,31 @@ fun CctvPairingPanel() {
     LaunchedEffect(Unit) {
         runCatching {
             repository.ensureSignedIn()
-            pairedListener = repository.observePairedDevices { devices ->
-                pairedDevices.clear()
-                pairedDevices.addAll(devices)
-            }
-            cameraListener = repository.observePairedCameras { cameras ->
-                pairedCameras.clear()
-                pairedCameras.addAll(cameras)
-                if (cameras.isNotEmpty()) {
-                    status = "Kamera tertaut siap. Tekan LIHAT LIVE untuk mulai."
+            pairedListener = repository.observePairedDevices(
+                onDevices = { devices ->
+                    pairedDevices.clear()
+                    pairedDevices.addAll(devices)
+                },
+                onError = { error ->
+                    status = "Daftar perangkat pemantau gagal dimuat: $error"
                 }
-            }
+            )
+            cameraListener = repository.observePairedCameras(
+                onCameras = { cameras ->
+                    loadingCameras = false
+                    pairedCameras.clear()
+                    pairedCameras.addAll(cameras)
+                    if (cameras.isNotEmpty()) {
+                        status = "Kamera tertaut siap. Tekan LIHAT LIVE untuk mulai."
+                    }
+                },
+                onError = { error ->
+                    loadingCameras = false
+                    status = "Daftar kamera gagal dimuat: $error"
+                }
+            )
         }.onFailure {
+            loadingCameras = false
             status = "Perangkat gagal dimuat: ${it.localizedMessage ?: "Firebase error"}"
         }
     }
@@ -128,7 +142,11 @@ fun CctvPairingPanel() {
                 CctvViewerPanel(cameras = pairedCameras.toList())
             } else {
                 Text(
-                    "Belum ada kamera tertaut. Tautkan sekali, lalu kamera akan selalu muncul di sini.",
+                    if (loadingCameras) {
+                        "Memuat perangkat tertaut…"
+                    } else {
+                        "Belum ada kamera tertaut. Tautkan sekali, lalu kamera akan selalu muncul di sini."
+                    },
                     color = PairingPanelMuted,
                     fontSize = 13.sp
                 )
