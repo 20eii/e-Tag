@@ -63,6 +63,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     var selectedOwnerUid by remember { mutableStateOf<String?>(null) }
     var retryArmed by remember { mutableStateOf(false) }
     var retryJob by remember { mutableStateOf<Job?>(null) }
+    var requestTimeoutJob by remember { mutableStateOf<Job?>(null) }
 
     val latestCall by rememberUpdatedState(call)
     val latestRequestListener by rememberUpdatedState(requestListener)
@@ -87,8 +88,22 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
             runCatching { signaling.requestCamera(ownerUid) }
                 .onSuccess { id ->
                     requestId = id
+                    requestTimeoutJob?.cancel()
+                    requestTimeoutJob = scope.launch {
+                        delay(110_000)
+                        if (requestId == id && call == null) {
+                            requestListener?.remove()
+                            requestListener = null
+                            requestId = null
+                            busy = false
+                            status = "HP kamera belum merespons. Menjadwalkan permintaan ulang…"
+                            if (retryArmed) scheduleRetry()
+                        }
+                    }
                     requestListener = signaling.observeViewerRequest(id) { request ->
                         if (request == null) {
+                            requestTimeoutJob?.cancel()
+                            requestTimeoutJob = null
                             requestListener?.remove()
                             requestListener = null
                             requestId = null
@@ -102,6 +117,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                         when (request.status) {
                             "pending" -> status = "Menunggu HP kamera menerima permintaan…"
                             "accepted" -> {
+                                requestTimeoutJob?.cancel()
+                                requestTimeoutJob = null
                                 val sessionId = request.sessionId
                                 if (sessionId != null && call == null) {
                                     val controller = CctvCallController(
@@ -140,6 +157,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                 }
                             }
                             "declined", "expired", "cancelled" -> {
+                                requestTimeoutJob?.cancel()
+                                requestTimeoutJob = null
                                 requestListener?.remove()
                                 requestListener = null
                                 requestId = null
@@ -190,6 +209,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
 
     fun stopViewer() {
         retryArmed = false
+        requestTimeoutJob?.cancel()
+        requestTimeoutJob = null
         retryJob?.cancel()
         retryJob = null
         selectedOwnerUid = null
@@ -233,6 +254,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
         onDispose {
             runCatching { connectivity.unregisterNetworkCallback(callback) }
             retryJob?.cancel()
+            requestTimeoutJob?.cancel()
             latestRequestListener?.remove()
             latestCall?.close(closeRemoteSession = true)
         }
