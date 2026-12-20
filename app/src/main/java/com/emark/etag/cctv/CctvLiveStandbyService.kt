@@ -165,6 +165,23 @@ class CctvLiveStandbyService : LifecycleService() {
         }
     }
 
+    /**
+     * A stopped standby must not leave queued viewer requests behind. Otherwise
+     * a later service start could accept an old request that the viewer has
+     * already abandoned or is still waiting to time out.
+     */
+    private fun removeOutstandingRequests() {
+        val requestIds = buildSet {
+            activeRequestId?.let(::add)
+            addAll(pendingRequests.keys)
+        }
+        requestIds.forEach { id ->
+            runCatching { signaling.removeCameraRequestAsync(id) }
+        }
+        activeRequestId = null
+        pendingRequests.clear()
+    }
+
     private fun stopStandby() {
         if (stopped) return
         stopped = true
@@ -173,11 +190,7 @@ class CctvLiveStandbyService : LifecycleService() {
         requestListener = null
         activeCall?.close(closeRemoteSession = true)
         activeCall = null
-        activeRequestId?.let { requestId ->
-            runCatching { signaling.removeCameraRequestAsync(requestId) }
-        }
-        activeRequestId = null
-        pendingRequests.clear()
+        removeOutstandingRequests()
         publishState(false, "CCTV remote dihentikan.")
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -241,11 +254,7 @@ class CctvLiveStandbyService : LifecycleService() {
         requestListener = null
         activeCall?.close(closeRemoteSession = true)
         activeCall = null
-        activeRequestId?.let { requestId ->
-            runCatching { signaling.removeCameraRequestAsync(requestId) }
-        }
-        pendingRequests.clear()
-        activeRequestId = null
+        removeOutstandingRequests()
         publishState(false, "Layanan CCTV remote terhenti.")
         super.onDestroy()
     }
