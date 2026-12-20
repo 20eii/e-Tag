@@ -24,8 +24,8 @@ class CctvLiveStandbyService : LifecycleService() {
     private val signaling by lazy { CctvSignalingRepository() }
     private var requestListener: ListenerRegistration? = null
     private var activeRequestId: String? = null
-    private var activeCall: CctvCallController? = null
-    private var stopped = false
+    @Volatile private var activeCall: CctvCallController? = null
+    @Volatile private var stopped = false
 
     override fun onCreate() {
         super.onCreate()
