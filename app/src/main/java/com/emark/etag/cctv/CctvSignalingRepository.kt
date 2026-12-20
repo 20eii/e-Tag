@@ -96,21 +96,25 @@ class CctvSignalingRepository(
      * Viewer atomically cancels only its own still-pending request.
      * The returned status lets the caller preserve an already accepted session.
      */
-    suspend fun cancelViewerRequest(requestId: String): String {
+    data class RequestCancellation(val status: String, val sessionId: String?)
+
+    suspend fun cancelViewerRequest(requestId: String): RequestCancellation {
         val viewerUid = requireUid()
         val ref = firestore.collection(REQUESTS).document(requestId)
         return firestore.runTransaction { transaction ->
             val snapshot = transaction.get(ref)
-            if (!snapshot.exists()) return@runTransaction REQUEST_MISSING
+            if (!snapshot.exists()) {
+                return@runTransaction RequestCancellation(REQUEST_MISSING, null)
+            }
             check(snapshot.getString("viewerUid") == viewerUid) {
                 "Tidak memiliki akses ke permintaan CCTV ini."
             }
             val currentStatus = snapshot.getString("status") ?: REQUEST_PENDING
             if (currentStatus == REQUEST_PENDING) {
                 transaction.update(ref, "status", REQUEST_CANCELLED)
-                REQUEST_CANCELLED
+                RequestCancellation(REQUEST_CANCELLED, null)
             } else {
-                currentStatus
+                RequestCancellation(currentStatus, snapshot.getString("sessionId"))
             }
         }.awaitResult()
     }
