@@ -21,7 +21,6 @@ android {
         compose = true
     }
 
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -39,24 +38,15 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-auth")
-    // Maintained Android WebRTC binaries from Maven Central.
+    // Video-only peer-to-peer camera capture and playback.
     implementation("io.github.webrtc-sdk:android:150.7871.10")
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
-    // CameraX local preview and silent local video recording foundation.
-    val cameraXVersion = "1.4.1"
-    implementation("androidx.camera:camera-core:$cameraXVersion")
-    implementation("androidx.camera:camera-camera2:$cameraXVersion")
-    implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
-    implementation("androidx.camera:camera-view:$cameraXVersion")
-    implementation("androidx.camera:camera-video:$cameraXVersion")
-    implementation("com.google.guava:guava:33.3.1-android")
-    // QR generation and Activity-based QR scanning for explicit device pairing.
+    // QR is required only for the one-time camera/viewer pairing.
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     implementation("androidx.compose.ui:ui")
