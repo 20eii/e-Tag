@@ -136,6 +136,8 @@ class CctvLiveStandbyService : LifecycleService() {
     }
 
     private fun updateNotification(message: String) {
+        // Ignore delayed coroutine/WebRTC callbacks after standby has been stopped.
+        if (stopped) return
         getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(message))
     }
 
