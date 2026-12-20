@@ -69,12 +69,23 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     var requestGeneration by remember { mutableStateOf(0) }
 
     val latestCall by rememberUpdatedState(call)
+    val latestRenderer by rememberUpdatedState(renderer)
+    val latestRemoteTrack by rememberUpdatedState(remoteTrack)
     val latestRequestListener by rememberUpdatedState(requestListener)
     val latestRequestId by rememberUpdatedState(requestId)
     val latestSignaling by rememberUpdatedState(signaling)
     fun clearCurrentAttempt(closeRemote: Boolean) {
         requestListener?.remove()
         requestListener = null
+        val activeRenderer = renderer
+        val activeTrack = remoteTrack
+        if (activeTrack != null && activeRenderer != null) {
+            runCatching { activeTrack.removeSink(activeRenderer) }
+        }
+        if (activeRenderer != null) {
+            runCatching { activeRenderer.release() }
+            renderer = null
+        }
         call?.close(closeRemoteSession = closeRemote)
         call = null
         remoteTrack = null
@@ -342,6 +353,12 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                         }
                 }
             }
+            val activeRenderer = latestRenderer
+            val activeTrack = latestRemoteTrack
+            if (activeTrack != null && activeRenderer != null) {
+                runCatching { activeTrack.removeSink(activeRenderer) }
+            }
+            if (activeRenderer != null) runCatching { activeRenderer.release() }
             latestCall?.close(closeRemoteSession = true)
         }
     }
@@ -382,17 +399,6 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                     },
                     update = { renderer = it }
                 )
-                // SurfaceViewRenderer owns native EGL resources; release it when the
-                // viewer panel leaves composition, after the video sink is detached.
-                DisposableEffect(renderer) {
-                    val view = renderer
-                    onDispose {
-                        if (view != null) {
-                            runCatching { view.release() }
-                            if (renderer === view) renderer = null
-                        }
-                    }
-                }
                 DisposableEffect(remoteTrack, renderer) {
                     val track = remoteTrack
                     val view = renderer
