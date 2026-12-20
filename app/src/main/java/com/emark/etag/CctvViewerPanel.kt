@@ -172,7 +172,21 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                             }
                         }
                     }
-                    requestListener = signaling.observeViewerRequest(id) { request ->
+                    requestListener = signaling.observeViewerRequest(
+                        id,
+                        onError = { error ->
+                            if (requestGeneration == attemptGeneration && requestId == id) {
+                                requestTimeoutJob?.cancel()
+                                requestTimeoutJob = null
+                                requestListener?.remove()
+                                requestListener = null
+                                requestId = null
+                                busy = false
+                                retryArmed = false
+                                status = "Gagal membaca respons kamera: $error. Ketuk LIHAT LIVE untuk mencoba lagi."
+                            }
+                        }
+                    ) { request ->
                         // Ignore callbacks from stopped/replaced attempts and late snapshots.
                         if (requestGeneration != attemptGeneration || requestId != id) return@observeViewerRequest
                         if (request == null) {
@@ -327,7 +341,13 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
 
     DisposableEffect(cameras, signaling) {
         val listeners = cameras.map { camera ->
-            signaling.observeCameraPresence(camera.ownerUid) { online, heartbeatAt ->
+            signaling.observeCameraPresence(
+                camera.ownerUid,
+                onError = { error ->
+                    cameraOnline[camera.ownerUid] = false
+                    status = "Status kamera gagal dimuat: $error"
+                }
+            ) { online, heartbeatAt ->
                 cameraOnline[camera.ownerUid] = online
                 if (heartbeatAt != null) cameraHeartbeatAt[camera.ownerUid] = heartbeatAt
             }
