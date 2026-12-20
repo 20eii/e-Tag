@@ -83,10 +83,19 @@ class CctvCallController(
                     return@launch
                 }
                 peer = createdPeer
-                candidateListener = repository.observeIceCandidates(id, fromCamera = true) { candidate ->
-                    addCandidate(candidate)
-                }
-                sessionListener = repository.observeSession(id) { session ->
+                candidateListener = repository.observeIceCandidates(
+                    id,
+                    fromCamera = true,
+                    onError = { error ->
+                        if (!closed) fail(IllegalStateException("Gagal membaca ICE candidate viewer: $error"))
+                    }
+                ) { candidate -> addCandidate(candidate) }
+                sessionListener = repository.observeSession(
+                    id,
+                    onError = { error ->
+                        if (!closed) fail(IllegalStateException("Gagal membaca jawaban signaling viewer: $error"))
+                    }
+                ) { session ->
                     if (session == null || session.status == "closed") {
                         if (!closed) {
                             onStatus("Sesi CCTV ditutup oleh perangkat viewer.")
@@ -167,10 +176,19 @@ class CctvCallController(
                     return@launch
                 }
                 peer = createdPeer
-                candidateListener = repository.observeIceCandidates(id, fromCamera = false) { candidate ->
-                    addCandidate(candidate)
-                }
-                sessionListener = repository.observeSession(id) { updated ->
+                candidateListener = repository.observeIceCandidates(
+                    id,
+                    fromCamera = false,
+                    onError = { error ->
+                        if (!closed) fail(IllegalStateException("Gagal membaca ICE candidate kamera: $error"))
+                    }
+                ) { candidate -> addCandidate(candidate) }
+                sessionListener = repository.observeSession(
+                    id,
+                    onError = { error ->
+                        if (!closed) fail(IllegalStateException("Gagal membaca offer signaling kamera: $error"))
+                    }
+                ) { updated ->
                     if (updated == null || updated.status == "closed") {
                         if (!closed) {
                             onStatus("Sesi CCTV telah berakhir.")
