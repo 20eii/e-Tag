@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class CctvWebRtcPeer(
     context: Context,
     private val captureLocalVideo: Boolean = false,
+    private val iceServers: List<PeerConnection.IceServer>,
     private val onLocalIceCandidate: (WebRtcIceCandidate) -> Unit,
     private val onRemoteVideoTrack: (VideoTrack) -> Unit,
     private val onConnectionState: (PeerConnection.IceConnectionState) -> Unit,
@@ -51,9 +52,8 @@ class CctvWebRtcPeer(
                 .createPeerConnectionFactory()
             factory = createdFactory
 
-            val configuration = PeerConnection.RTCConfiguration(
-                listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
-            ).apply {
+            require(iceServers.isNotEmpty()) { "Konfigurasi ICE dari backend tidak tersedia." }
+            val configuration = PeerConnection.RTCConfiguration(iceServers).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             }

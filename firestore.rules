@@ -83,7 +83,33 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.ownerUid == request.resource.data.ownerUid
         && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.viewerUid == request.auth.uid
         && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.status == 'paired';
-      allow update: if false;
+      // Durable revocation tombstone: both participants can observe revocation.
+      // Only the owner may revoke; the viewer may renew only with a fresh QR token.
+      allow update: if request.auth != null
+        && request.resource.data.keys().hasAll(['ownerUid','viewerUid','pairingId','status','pairedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid','viewerUid','pairingId','status','pairedAt','revokedAt'])
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.viewerUid == resource.data.viewerUid
+        && (
+          (request.auth.uid == resource.data.ownerUid
+            && resource.data.status == 'active'
+            && request.resource.data.status == 'revoked'
+            && request.resource.data.pairingId == resource.data.pairingId
+            && request.resource.data.pairedAt == resource.data.pairedAt
+            && request.resource.data.revokedAt == request.time
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','revokedAt']))
+          ||
+          (request.auth.uid == resource.data.viewerUid
+            && resource.data.status == 'revoked'
+            && request.resource.data.status == 'active'
+            && request.resource.data.revokedAt == null
+            && request.resource.data.pairingId != resource.data.pairingId
+            && request.resource.data.pairedAt == request.time
+            && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.ownerUid == resource.data.ownerUid
+            && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.viewerUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/cctv_pairing/$(request.resource.data.pairingId)).data.status == 'paired'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','pairingId','pairedAt','revokedAt']))
+        );
       allow delete: if request.auth != null && resource.data.ownerUid == request.auth.uid;
     }
 

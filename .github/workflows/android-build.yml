@@ -30,6 +30,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Build Firebase Functions
+        run: |
+          npm install --prefix functions
+          npm run build --prefix functions
+      - name: Install Firestore rules test dependencies
+        run: npm install --no-save firebase-tools @firebase/rules-unit-testing firebase
+      - name: Run Firestore Emulator security tests
+        run: npx firebase emulators:exec --only firestore "node --test tests/firestore.rules.test.cjs"
       - name: Run JVM unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Assemble debug APK

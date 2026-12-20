@@ -185,6 +185,10 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                             busy = false
                                             status = "Sesi CCTV berakhir. Menjadwalkan sambung ulang…"
                                             scheduleRetry()
+                                        },
+                                        onPairRevoked = {
+                                            retryArmed = false
+                                            status = "Akses CCTV telah dicabut oleh pemilik kamera."
                                         }
                                     )
                                     controllerRef.set(controller)

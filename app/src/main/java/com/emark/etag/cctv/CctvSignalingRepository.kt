@@ -43,6 +43,22 @@ class CctvSignalingRepository(
         val sdpMLineIndex: Int
     )
 
+    fun currentUid(): String = auth.currentUser?.uid
+        ?: error("Login Firebase diperlukan sebelum mengakses CCTV.")
+
+    /** Both participants can observe the durable pair tombstone after revocation. */
+    fun observePairStatus(ownerUid: String, viewerUid: String, onActive: (Boolean?) -> Unit): ListenerRegistration {
+        require(ownerUid.isNotBlank() && viewerUid.isNotBlank() && ownerUid != viewerUid)
+        return firestore.collection(PAIRS).document("${ownerUid}_${viewerUid}")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) onActive(null)
+                else onActive(snapshot?.exists() == true
+                    && snapshot.getString("ownerUid") == ownerUid
+                    && snapshot.getString("viewerUid") == viewerUid
+                    && snapshot.getString("status") == ACTIVE)
+            }
+    }
+
     /** Viewer explicitly asks an online/standby paired camera to open a live session. */
     suspend fun requestCamera(ownerUid: String): String {
         val viewerUid = requireUid()

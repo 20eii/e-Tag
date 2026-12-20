@@ -69,14 +69,18 @@ class PairingRepository(
 
             val pairId = "${ownerUid}_${viewerUid}"
             val existing = transaction.get(pairRef.document(pairId))
-            check(!existing.exists()) { "HP viewer ini sudah tertaut ke HP kamera." }
-            transaction.set(pairRef.document(pairId), mapOf(
+            check(!existing.exists() || existing.getString("status") == PAIR_REVOKED) {
+                "HP viewer ini sudah tertaut ke HP kamera."
+            }
+            val renewedPair = mapOf(
                 "ownerUid" to ownerUid,
                 "viewerUid" to viewerUid,
                 "pairingId" to pairingRef.id,
                 "status" to PAIR_ACTIVE,
                 "pairedAt" to FieldValue.serverTimestamp()
-            ))
+            )
+            if (existing.exists()) transaction.update(pairRef.document(pairId), renewedPair + ("revokedAt" to null))
+            else transaction.set(pairRef.document(pairId), renewedPair)
             transaction.update(pairingRef, mapOf(
                 "status" to STATUS_PAIRED,
                 "viewerUid" to viewerUid,
@@ -142,7 +146,10 @@ class PairingRepository(
                 && pair.getString("viewerUid") == viewerUid
                 && pair.getString("status") == PAIR_ACTIVE
             ) { "Perangkat tertaut tidak ditemukan atau sudah dicabut." }
-            transaction.delete(pairRef)
+            transaction.update(pairRef, mapOf(
+                "status" to PAIR_REVOKED,
+                "revokedAt" to FieldValue.serverTimestamp()
+            ))
             true
         }.awaitResult()
 
@@ -190,6 +197,7 @@ class PairingRepository(
         const val STATUS_PENDING = "pending"
         const val STATUS_PAIRED = "paired"
         const val PAIR_ACTIVE = "active"
+        const val PAIR_REVOKED = "revoked"
     }
 }
 

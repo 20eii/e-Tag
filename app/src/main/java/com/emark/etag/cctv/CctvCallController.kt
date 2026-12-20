@@ -25,12 +25,14 @@ class CctvCallController(
     private val onStatus: (String) -> Unit,
     private val onRemoteVideoTrack: (VideoTrack) -> Unit,
     private val onError: (String) -> Unit,
-    private val onSessionEnded: () -> Unit = {}
+    private val onSessionEnded: () -> Unit = {},
+    private val onPairRevoked: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     @Volatile private var peer: CctvWebRtcPeer? = null
     private var sessionListener: ListenerRegistration? = null
     private var candidateListener: ListenerRegistration? = null
+    private var pairListener: ListenerRegistration? = null
     @Volatile private var sessionId: String? = null
     private val remoteDescriptionApplied = AtomicBoolean(false)
     private val answerPublished = AtomicBoolean(false)
@@ -52,7 +54,21 @@ class CctvCallController(
                     return@launch
                 }
                 sessionId = id
-                peer = createPeer(capture = true)
+                val ownerUid = repository.currentUid()
+                pairListener = repository.observePairStatus(ownerUid, viewerUid) { active ->
+                    if (active == false && !closed) {
+                        onPairRevoked()
+                        onStatus("Akses viewer telah dicabut oleh pemilik kamera.")
+                        close(closeRemoteSession = false)
+                        onSessionEnded()
+                    }
+                }
+                val createdPeer = createPeer(capture = true, ownerUid = ownerUid, viewerUid = viewerUid)
+                if (closed) {
+                    createdPeer.close()
+                    return@launch
+                }
+                peer = createdPeer
                 candidateListener = repository.observeIceCandidates(id, fromCamera = true) { candidate ->
                     addCandidate(candidate)
                 }
@@ -103,7 +119,20 @@ class CctvCallController(
                 val session = repository.joinCameraSession(id)
                 if (closed) return@launch
                 sessionId = session.id
-                peer = createPeer(capture = false)
+                pairListener = repository.observePairStatus(session.ownerUid, session.viewerUid) { active ->
+                    if (active == false && !closed) {
+                        onPairRevoked()
+                        onStatus("Akses CCTV telah dicabut oleh pemilik kamera.")
+                        close(closeRemoteSession = false)
+                        onSessionEnded()
+                    }
+                }
+                val createdPeer = createPeer(capture = false, ownerUid = session.ownerUid, viewerUid = session.viewerUid)
+                if (closed) {
+                    createdPeer.close()
+                    return@launch
+                }
+                peer = createdPeer
                 candidateListener = repository.observeIceCandidates(id, fromCamera = false) { candidate ->
                     addCandidate(candidate)
                 }
@@ -150,8 +179,10 @@ class CctvCallController(
         disconnectJob = null
         sessionListener?.remove()
         candidateListener?.remove()
+        pairListener?.remove()
         sessionListener = null
         candidateListener = null
+        pairListener = null
         peer?.close()
         peer = null
         if (closeRemoteSession) {
@@ -160,9 +191,10 @@ class CctvCallController(
         sessionId = null
     }
 
-    private fun createPeer(capture: Boolean) = CctvWebRtcPeer(
+    private suspend fun createPeer(capture: Boolean, ownerUid: String, viewerUid: String) = CctvWebRtcPeer(
         context = appContext,
         captureLocalVideo = capture,
+        iceServers = CctvIceServerProvider().fetch(ownerUid, viewerUid),
         onLocalIceCandidate = { candidate -> publishCandidate(candidate, capture) },
         onRemoteVideoTrack = { track ->
             scope.launch { if (!closed) onRemoteVideoTrack(track) }
