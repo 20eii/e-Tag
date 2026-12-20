@@ -14,6 +14,35 @@ beforeEach(async () => {
     await setDoc(doc(db,"cctv_sessions/sessionA"),{ownerUid:"ownerA",viewerUid:"viewerB",status:"answer_ready",createdAt:new Date(),updatedAt:new Date(),expiresAt:new Date(Date.now()+600000),offerSdp:"offer-secret",answerSdp:"answer-secret",offerRevision:0,answerRevision:0});
   });
 });
+test("camera owner can publish heartbeat but revoked viewer cannot read it",async()=>{
+  const owner=env.authenticatedContext("ownerA").firestore();
+  const viewer=env.authenticatedContext("viewerB").firestore();
+  await assertSucceeds(setDoc(doc(owner,"cctv_presence/ownerA"),{
+    ownerUid:"ownerA",standby:true,updatedAt:serverTimestamp(),
+  }));
+  await assertSucceeds(getDoc(doc(owner,"cctv_presence/ownerA")));
+  await assertFails(getDoc(doc(viewer,"cctv_presence/ownerA")));
+});
+
+test("only an active paired viewer can read camera heartbeat",async()=>{
+  await env.withSecurityRulesDisabled(async(ctx)=>{
+    await setDoc(doc(ctx.firestore(),"cctv_pairs/ownerA_viewerB"),{
+      ownerUid:"ownerA",viewerUid:"viewerB",pairingId:"pairing-token-active",
+      status:"active",pairedAt:new Date(),
+    });
+    await setDoc(doc(ctx.firestore(),"cctv_presence/ownerA"),{
+      ownerUid:"ownerA",standby:true,updatedAt:new Date(),
+    });
+  });
+  const viewer=env.authenticatedContext("viewerB").firestore();
+  const unrelated=env.authenticatedContext("viewerC").firestore();
+  await assertSucceeds(getDoc(doc(viewer,"cctv_presence/ownerA")));
+  await assertFails(getDoc(doc(unrelated,"cctv_presence/ownerA")));
+  await assertFails(setDoc(doc(viewer,"cctv_presence/ownerA"),{
+    ownerUid:"ownerA",standby:false,updatedAt:serverTimestamp(),
+  }));
+});
+
 test("both participants can observe revoked pair tombstone",async()=>{
   const viewer=env.authenticatedContext("viewerB").firestore(), owner=env.authenticatedContext("ownerA").firestore();
   await assertSucceeds(getDoc(doc(viewer,"cctv_pairs/ownerA_viewerB")));
