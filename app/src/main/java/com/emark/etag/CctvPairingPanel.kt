@@ -54,6 +54,7 @@ fun CctvPairingPanel() {
     var status by remember { mutableStateOf("Perangkat tertaut akan muncul otomatis di sini.") }
     var busy by remember { mutableStateOf(false) }
     var loadingCameras by remember { mutableStateOf(true) }
+    var cameraLoadError by remember { mutableStateOf<String?>(null) }
     var showPairingTools by remember { mutableStateOf(false) }
     var pairedListener by remember { mutableStateOf<ListenerRegistration?>(null) }
     var cameraListener by remember { mutableStateOf<ListenerRegistration?>(null) }
@@ -96,6 +97,7 @@ fun CctvPairingPanel() {
             cameraListener = repository.observePairedCameras(
                 onCameras = { cameras ->
                     loadingCameras = false
+                    cameraLoadError = null
                     pairedCameras.clear()
                     pairedCameras.addAll(cameras)
                     if (cameras.isNotEmpty()) {
@@ -104,11 +106,13 @@ fun CctvPairingPanel() {
                 },
                 onError = { error ->
                     loadingCameras = false
+                    cameraLoadError = error
                     status = "Daftar kamera gagal dimuat: $error"
                 }
             )
         }.onFailure {
             loadingCameras = false
+            cameraLoadError = it.localizedMessage ?: "Firebase error"
             status = "Perangkat gagal dimuat: ${it.localizedMessage ?: "Firebase error"}"
         }
     }
@@ -142,10 +146,10 @@ fun CctvPairingPanel() {
                 CctvViewerPanel(cameras = pairedCameras.toList())
             } else {
                 Text(
-                    if (loadingCameras) {
-                        "Memuat perangkat tertaut…"
-                    } else {
-                        "Belum ada kamera tertaut. Tautkan sekali, lalu kamera akan selalu muncul di sini."
+                    when {
+                        loadingCameras -> "Memuat perangkat tertaut…"
+                        cameraLoadError != null -> "Gagal memuat kamera: $cameraLoadError"
+                        else -> "Belum ada kamera tertaut. Tautkan sekali, lalu kamera akan selalu muncul di sini."
                     },
                     color = PairingPanelMuted,
                     fontSize = 13.sp
