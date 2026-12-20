@@ -65,6 +65,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     var retryArmed by remember { mutableStateOf(false) }
     var retryJob by remember { mutableStateOf<Job?>(null) }
     var requestTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    // Invalidates in-flight requestCamera() calls when the user stops or replaces an attempt.
+    var requestGeneration by remember { mutableStateOf(0) }
 
     val latestCall by rememberUpdatedState(call)
     val latestRequestListener by rememberUpdatedState(requestListener)
@@ -82,14 +84,31 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
 
     var scheduleRetry: () -> Unit = {}
 
+    fun cancelLateRequest(id: String) {
+        runCatching {
+            signaling.cancelViewerRequestAsync(id).addOnSuccessListener { result ->
+                if (result.status == "accepted" && !result.sessionId.isNullOrBlank()) {
+                    runCatching { signaling.closeSessionAsync(result.sessionId) }
+                }
+            }
+        }
+    }
+
     fun startRequest(ownerUid: String) {
         if (busy || call != null || requestId != null) return
+        val attemptGeneration = requestGeneration
         selectedOwnerUid = ownerUid
         busy = true
         status = "Mengirim permintaan ke HP kamera…"
         scope.launch {
             runCatching { signaling.requestCamera(ownerUid) }
                 .onSuccess { id ->
+                    // Stop may be tapped while requestCamera() is still committing.
+                    // Never resurrect that cancelled attempt when its write completes late.
+                    if (requestGeneration != attemptGeneration) {
+                        cancelLateRequest(id)
+                        return@onSuccess
+                    }
                     requestId = id
                     requestTimeoutJob?.cancel()
                     requestTimeoutJob = scope.launch {
@@ -128,8 +147,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                         }
                     }
                     requestListener = signaling.observeViewerRequest(id) { request ->
-                        // Ignore late snapshots from a request that has already been replaced.
-                        if (requestId != id) return@observeViewerRequest
+                        // Ignore callbacks from stopped/replaced attempts and late snapshots.
+                        if (requestGeneration != attemptGeneration || requestId != id) return@observeViewerRequest
                         if (request == null) {
                             requestTimeoutJob?.cancel()
                             requestTimeoutJob = null
@@ -212,6 +231,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                     status = "Permintaan terkirim. Menunggu respons…"
                 }
                 .onFailure {
+                    if (requestGeneration != attemptGeneration) return@onFailure
                     busy = false
                     status = "Gagal meminta CCTV: ${it.localizedMessage ?: "Firebase error"}. Menjadwalkan sambung ulang…"
                     scheduleRetry()
@@ -249,6 +269,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     } else null)
 
     fun stopViewer() {
+        // Invalidate any requestCamera() coroutine that has not returned an ID yet.
+        requestGeneration += 1
         retryArmed = false
         requestTimeoutJob?.cancel()
         requestTimeoutJob = null
