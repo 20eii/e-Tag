@@ -81,10 +81,38 @@ class CctvSignalingRepository(
     suspend fun attachSessionToRequest(requestId: String, sessionId: String) {
         val ownerUid = requireUid()
         val ref = firestore.collection(REQUESTS).document(requestId)
-        val snap = ref.get().awaitResult()
-        check(snap.exists() && snap.getString("ownerUid") == ownerUid
-            && snap.getString("status") == REQUEST_PENDING) { "Permintaan CCTV sudah tidak aktif." }
-        ref.update(mapOf("status" to REQUEST_ACCEPTED, "sessionId" to sessionId)).awaitResult()
+        firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(ref)
+            check(snapshot.exists() && snapshot.getString("ownerUid") == ownerUid
+                && snapshot.getString("status") == REQUEST_PENDING) {
+                "Permintaan CCTV sudah tidak aktif."
+            }
+            transaction.update(ref, mapOf("status" to REQUEST_ACCEPTED, "sessionId" to sessionId))
+            true
+        }.awaitResult()
+    }
+
+    /**
+     * Viewer atomically cancels only its own still-pending request.
+     * The returned status lets the caller preserve an already accepted session.
+     */
+    suspend fun cancelViewerRequest(requestId: String): String {
+        val viewerUid = requireUid()
+        val ref = firestore.collection(REQUESTS).document(requestId)
+        return firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(ref)
+            if (!snapshot.exists()) return@runTransaction REQUEST_MISSING
+            check(snapshot.getString("viewerUid") == viewerUid) {
+                "Tidak memiliki akses ke permintaan CCTV ini."
+            }
+            val currentStatus = snapshot.getString("status") ?: REQUEST_PENDING
+            if (currentStatus == REQUEST_PENDING) {
+                transaction.update(ref, "status", REQUEST_CANCELLED)
+                REQUEST_CANCELLED
+            } else {
+                currentStatus
+            }
+        }.awaitResult()
     }
 
     fun observeViewerRequest(requestId: String, onChange: (ViewerRequest?) -> Unit): ListenerRegistration {
@@ -248,6 +276,8 @@ class CctvSignalingRepository(
         const val REQUESTS = "cctv_requests"
         const val REQUEST_PENDING = "pending"
         const val REQUEST_ACCEPTED = "accepted"
+        const val REQUEST_CANCELLED = "cancelled"
+        const val REQUEST_MISSING = "missing"
         const val REQUEST_TTL_MS = 2L * 60L * 1000L
         const val CAMERA_CANDIDATES = "camera_candidates"
         const val VIEWER_CANDIDATES = "viewer_candidates"
