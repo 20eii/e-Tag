@@ -92,12 +92,36 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                     requestTimeoutJob = scope.launch {
                         delay(110_000)
                         if (requestId == id && call == null) {
-                            requestListener?.remove()
-                            requestListener = null
-                            requestId = null
-                            busy = false
-                            status = "HP kamera belum merespons. Menjadwalkan permintaan ulang…"
-                            if (retryArmed) scheduleRetry()
+                            // Do not abandon a pending Firestore request: the camera may
+                            // still be preparing WebRTC. Cancel it transactionally first.
+                            while (requestId == id && call == null) {
+                                val outcome = runCatching {
+                                    signaling.cancelViewerRequest(id)
+                                }.getOrNull()
+                                when (outcome) {
+                                    "accepted" -> {
+                                        // Acceptance won the race. Keep the listener alive
+                                        // so the accepted session can still be joined.
+                                        status = "Permintaan diterima. Menghubungkan video…"
+                                        break
+                                    }
+                                    "cancelled", "missing", "declined", "expired" -> {
+                                        requestListener?.remove()
+                                        requestListener = null
+                                        requestId = null
+                                        busy = false
+                                        status = "HP kamera belum merespons. Menjadwalkan permintaan ulang…"
+                                        if (retryArmed) scheduleRetry()
+                                        break
+                                    }
+                                    else -> {
+                                        // A transient Firestore failure must not orphan
+                                        // the request. Keep the listener and retry cancel.
+                                        status = "Menutup permintaan CCTV yang kedaluwarsa…"
+                                        delay(5_000)
+                                    }
+                                }
+                            }
                         }
                     }
                     requestListener = signaling.observeViewerRequest(id) { request ->
