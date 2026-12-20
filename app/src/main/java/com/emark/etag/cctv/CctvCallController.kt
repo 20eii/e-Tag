@@ -204,7 +204,7 @@ class CctvCallController(
                                     fail(IllegalStateException("SDP answer viewer tidak memiliki ICE ufrag."))
                                     return@createAnswer
                                 }
-                                synchronized(candidateLock) { localIceRevisionByUfrag[localUfrag] = revision }
+                                registerLocalIceGeneration(localUfrag, revision)
                                 scope.launch {
                                     if (closed) return@launch
                                     runCatching { repository.publishAnswer(id, answer, revision) }
@@ -333,7 +333,7 @@ class CctvCallController(
                 fail(IllegalStateException("SDP ICE restart tidak memiliki ICE ufrag."))
                 return@createIceRestartOffer
             }
-            synchronized(candidateLock) { localIceRevisionByUfrag[localUfrag] = revision }
+            registerLocalIceGeneration(localUfrag, revision)
             scope.launch {
                 runCatching { repository.publishOffer(id, sdp, revision) }
                     .onSuccess { if (!closed) onStatus("ICE restart dikirim. Menunggu jawaban viewer…") }
