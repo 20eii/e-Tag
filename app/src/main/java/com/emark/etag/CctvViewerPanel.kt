@@ -178,10 +178,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                             if (requestGeneration == attemptGeneration && requestId == id) {
                                 requestTimeoutJob?.cancel()
                                 requestTimeoutJob = null
-                                requestListener?.remove()
-                                requestListener = null
-                                requestId = null
-                                busy = false
+                                clearCurrentAttempt(closeRemote = true)
                                 retryArmed = false
                                 status = "Gagal membaca respons kamera: $error. Ketuk LIHAT LIVE untuk mencoba lagi."
                             }
@@ -217,12 +214,16 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                         },
                                         onRemoteVideoTrack = { track ->
                                             if (call === controllerRef.get() && requestId == id) {
+                                                requestTimeoutJob?.cancel()
+                                                requestTimeoutJob = null
                                                 remoteTrack = track
                                                 status = "CCTV TERHUBUNG"
                                             }
                                         },
                                         onError = onError@{ error ->
                                             if (call !== controllerRef.get() || requestId != id) return@onError
+                                            requestTimeoutJob?.cancel()
+                                            requestTimeoutJob = null
                                             requestListener?.remove()
                                             requestListener = null
                                             call = null
@@ -234,6 +235,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                         },
                                         onSessionEnded = onSessionEnded@{
                                             if (call !== controllerRef.get() || requestId != id) return@onSessionEnded
+                                            requestTimeoutJob?.cancel()
+                                            requestTimeoutJob = null
                                             requestListener?.remove()
                                             requestListener = null
                                             call = null
@@ -261,6 +264,17 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                     call = controller
                                     controller.joinAsViewer(sessionId)
                                     status = "Permintaan diterima. Menghubungkan video…"
+                                    requestTimeoutJob?.cancel()
+                                    requestTimeoutJob = scope.launch {
+                                        delay(45_000)
+                                        if (call === controller && requestId == id && remoteTrack == null) {
+                                            requestListener?.remove()
+                                            requestListener = null
+                                            clearCurrentAttempt(closeRemote = true)
+                                            retryArmed = false
+                                            status = "Koneksi langsung P2P tidak berhasil dalam 45 detik. Periksa jaringan kedua HP lalu coba lagi."
+                                        }
+                                    }
                                 }
                             }
                             "declined", "expired", "cancelled" -> {
