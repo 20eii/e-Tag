@@ -157,18 +157,30 @@ service cloud.firestore {
         && (resource.data.ownerUid == request.auth.uid || resource.data.viewerUid == request.auth.uid);
       allow list: if request.auth != null && resource.data.ownerUid == request.auth.uid;
       allow update: if request.auth != null
-        && request.auth.uid == resource.data.ownerUid
-        && activePair(resource.data.ownerUid, resource.data.viewerUid)
-        && resource.data.status == 'pending'
-        && resource.data.expiresAt > request.time
+        && request.resource.data.keys().hasAll(['ownerUid','viewerUid','status','sessionId','createdAt','expiresAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid','viewerUid','status','sessionId','createdAt','expiresAt'])
         && request.resource.data.ownerUid == resource.data.ownerUid
         && request.resource.data.viewerUid == resource.data.viewerUid
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.expiresAt == resource.data.expiresAt
-        && request.resource.data.status == 'accepted'
-        && request.resource.data.sessionId is string
-        && request.resource.data.sessionId.size() > 0
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','sessionId']);
+        && (
+          // Camera owner accepts a live request and attaches the new session.
+          (request.auth.uid == resource.data.ownerUid
+            && activePair(resource.data.ownerUid, resource.data.viewerUid)
+            && resource.data.status == 'pending'
+            && resource.data.expiresAt > request.time
+            && request.resource.data.status == 'accepted'
+            && request.resource.data.sessionId is string
+            && request.resource.data.sessionId.size() > 0
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','sessionId']))
+          ||
+          // Viewer may cancel only its own pending request; no session can be attached.
+          (request.auth.uid == resource.data.viewerUid
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.sessionId == resource.data.sessionId
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']))
+        );
       allow delete: if request.auth != null
         && (resource.data.ownerUid == request.auth.uid || resource.data.viewerUid == request.auth.uid);
     }
