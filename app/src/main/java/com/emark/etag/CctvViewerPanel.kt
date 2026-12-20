@@ -34,6 +34,7 @@ import com.emark.etag.cctv.CctvCallController
 import com.emark.etag.cctv.CctvSignalingRepository
 import com.emark.etag.cctv.PairingRepository
 import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.webrtc.SurfaceViewRenderer
@@ -61,6 +62,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     var busy by remember { mutableStateOf(false) }
     var selectedOwnerUid by remember { mutableStateOf<String?>(null) }
     var retryArmed by remember { mutableStateOf(false) }
+    var retryJob by remember { mutableStateOf<Job?>(null) }
 
     val latestCall by rememberUpdatedState(call)
     val latestRequestListener by rememberUpdatedState(requestListener)
@@ -158,18 +160,26 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     }
 
     scheduleRetry = {
-        if (retryArmed) {
-            scope.launch {
-                delay(2_000)
-                val owner = selectedOwnerUid ?: return@launch
-                val network = connectivity.activeNetwork
-                val capabilities = network?.let { connectivity.getNetworkCapabilities(it) }
-                val online = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
-                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                if (retryArmed && online && !busy && call == null && requestId == null) {
-                    status = "Mencoba menyambungkan CCTV kembali…"
-                    startRequest(owner)
+        // Keep exactly one pending retry loop. It waits for validated connectivity
+        // instead of giving up when Android validates the network after a delay.
+        if (retryArmed && retryJob?.isActive != true) {
+            retryJob = scope.launch {
+                while (retryArmed && selectedOwnerUid != null &&
+                    !busy && call == null && requestId == null
+                ) {
+                    val network = connectivity.activeNetwork
+                    val capabilities = network?.let { connectivity.getNetworkCapabilities(it) }
+                    val online = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    if (online) {
+                        val owner = selectedOwnerUid ?: break
+                        status = "Mencoba menyambungkan CCTV kembali…"
+                        startRequest(owner)
+                        break
+                    }
+                    delay(2_000)
                 }
+                retryJob = null
             }
         }
     }
@@ -180,6 +190,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
 
     fun stopViewer() {
         retryArmed = false
+        retryJob?.cancel()
+        retryJob = null
         selectedOwnerUid = null
         clearCurrentAttempt(closeRemote = true)
         status = "Koneksi CCTV ditutup."
@@ -197,6 +209,17 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                 }
             }
 
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (validated && latestRetry != null) {
+                    scope.launch {
+                        status = "Internet tervalidasi. Menyambungkan ulang CCTV…"
+                        latestRetry?.invoke()
+                    }
+                }
+            }
+
             override fun onLost(network: Network) {
                 scope.launch {
                     if (retryArmed) status = "Internet terputus. CCTV akan dicoba sambungkan ulang saat jaringan pulih…"
@@ -209,6 +232,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
         connectivity.registerNetworkCallback(request, callback)
         onDispose {
             runCatching { connectivity.unregisterNetworkCallback(callback) }
+            retryJob?.cancel()
             latestRequestListener?.remove()
             latestCall?.close(closeRemoteSession = true)
         }
