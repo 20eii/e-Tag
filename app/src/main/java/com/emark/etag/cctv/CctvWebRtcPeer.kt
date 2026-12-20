@@ -110,6 +110,10 @@ class CctvWebRtcPeer(
 
     fun createOffer(onReady: (String) -> Unit) = createDescription(true, onReady)
 
+    /** Creates an ICE-restart offer without replacing the PeerConnection or media track. */
+    fun createIceRestartOffer(onReady: (String) -> Unit) =
+        createDescription(true, onReady, iceRestart = true)
+
     fun createAnswer(onReady: (String) -> Unit) = createDescription(false, onReady)
 
     fun setRemoteDescription(isOffer: Boolean, sdp: String, onReady: () -> Unit = {}) {
@@ -156,7 +160,11 @@ class CctvWebRtcPeer(
         runCatching { egl.release() }
     }
 
-    private fun createDescription(offer: Boolean, onReady: (String) -> Unit) {
+    private fun createDescription(
+        offer: Boolean,
+        onReady: (String) -> Unit,
+        iceRestart: Boolean = false
+    ) {
         if (closed.get()) return
         val connection = peer ?: run {
             onError("PeerConnection CCTV sudah dilepas.")
@@ -182,7 +190,9 @@ class CctvWebRtcPeer(
             override fun onCreateFailure(error: String) { if (!closed.get()) onError(error) }
             override fun onSetFailure(error: String) { if (!closed.get()) onError(error) }
         }
-        val constraints = MediaConstraints()
+        val constraints = MediaConstraints().apply {
+            if (iceRestart) mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+        }
         if (offer) connection.createOffer(observer, constraints) else connection.createAnswer(observer, constraints)
     }
 

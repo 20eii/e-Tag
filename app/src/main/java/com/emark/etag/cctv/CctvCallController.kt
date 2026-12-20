@@ -35,9 +35,12 @@ class CctvCallController(
     private var candidateListener: ListenerRegistration? = null
     private var pairListener: ListenerRegistration? = null
     @Volatile private var sessionId: String? = null
-    private val remoteDescriptionApplied = AtomicBoolean(false)
-    private val answerPublished = AtomicBoolean(false)
     @Volatile private var remoteDescriptionReady = false
+    @Volatile private var cameraRole = false
+    @Volatile private var currentRevision = 0
+    @Volatile private var lastRemoteDescriptionRevision = -1
+    @Volatile private var restartInFlight = false
+    @Volatile private var restartTimeoutJob: Job? = null
     private val candidateLock = Any()
     private val pendingCandidates = mutableListOf<CctvSignalingRepository.IceCandidate>()
     @Volatile private var closed = false
@@ -47,6 +50,7 @@ class CctvCallController(
     /** Called only after the camera owner explicitly enables CCTV for this viewer. */
     fun startAsCamera(viewerUid: String, onSessionReady: (String) -> Unit) {
         if (closed || peer != null) return
+        cameraRole = true
         scope.launch {
             runCatching {
                 val id = repository.createCameraSession(viewerUid)
@@ -84,7 +88,12 @@ class CctvCallController(
                     }
                     val answer = session.answerSdp ?: return@observeSession
                     if (session.status == "answer_ready" &&
-                        remoteDescriptionApplied.compareAndSet(false, true)) {
+                        session.answerRevision == currentRevision &&
+                        session.answerRevision > lastRemoteDescriptionRevision) {
+                        lastRemoteDescriptionRevision = session.answerRevision
+                        restartTimeoutJob?.cancel()
+                        restartTimeoutJob = null
+                        restartInFlight = false
                         peer?.setRemoteDescription(isOffer = false, sdp = answer) {
                             flushPendingCandidates()
                             onStatus("Jawaban viewer diterima. Menghubungkan video…")
@@ -96,7 +105,7 @@ class CctvCallController(
                     if (closed) return@createOffer
                     scope.launch {
                         if (closed) return@launch
-                        runCatching { repository.publishOffer(id, sdp) }
+                        runCatching { repository.publishOffer(id, sdp, currentRevision) }
                             .onSuccess {
                                 if (closed) {
                                     runCatching { repository.closeSessionAsync(id) }
@@ -147,18 +156,23 @@ class CctvCallController(
                         return@observeSession
                     }
                     val offer = updated.offerSdp ?: return@observeSession
-                    if (updated.status == "offer_ready" &&
-                        remoteDescriptionApplied.compareAndSet(false, true)) {
+                    val revision = updated.offerRevision
+                    if (updated.status == "offer_ready" && revision > lastRemoteDescriptionRevision) {
+                        currentRevision = revision
+                        lastRemoteDescriptionRevision = revision
+                        synchronized(candidateLock) {
+                            remoteDescriptionReady = false
+                            pendingCandidates.removeAll { it.revision < revision }
+                        }
                         peer?.setRemoteDescription(isOffer = true, sdp = offer) {
                             flushPendingCandidates()
-                            if (!answerPublished.compareAndSet(false, true)) return@setRemoteDescription
                             if (closed) return@setRemoteDescription
                             peer?.createAnswer { answer ->
                                 if (closed) return@createAnswer
                                 scope.launch {
                                     if (closed) return@launch
-                                    runCatching { repository.publishAnswer(id, answer) }
-                                        .onSuccess { if (!closed) onStatus("Jawaban terkirim. Menunggu video CCTV…") }
+                                    runCatching { repository.publishAnswer(id, answer, revision) }
+                                        .onSuccess { if (!closed) onStatus("Jawaban negosiasi $revision terkirim. Menunggu video CCTV…") }
                                         .onFailure { if (!closed) fail(it) }
                                 }
                             }
@@ -178,6 +192,8 @@ class CctvCallController(
         synchronized(candidateLock) { pendingCandidates.clear() }
         disconnectJob?.cancel()
         disconnectJob = null
+        restartTimeoutJob?.cancel()
+        restartTimeoutJob = null
         sessionListener?.remove()
         candidateListener?.remove()
         pairListener?.remove()
@@ -205,30 +221,35 @@ class CctvCallController(
         onConnectionState = { state ->
             scope.launch {
             if (!closed) {
-            lastIceState = state
-            onStatus(stateLabel(state))
-            when (state) {
-                PeerConnection.IceConnectionState.DISCONNECTED -> {
-                    disconnectJob?.cancel()
-                    disconnectJob = scope.launch {
-                        delay(12_000)
-                        if (!closed && lastIceState == PeerConnection.IceConnectionState.DISCONNECTED) {
-                            fail(IllegalStateException("Koneksi WebRTC terputus lebih dari 12 detik. Mencoba sambungkan ulang."))
+                lastIceState = state
+                onStatus(stateLabel(state))
+                when (state) {
+                    PeerConnection.IceConnectionState.DISCONNECTED -> {
+                        disconnectJob?.cancel()
+                        disconnectJob = scope.launch {
+                            delay(8_000)
+                            if (!closed && lastIceState == PeerConnection.IceConnectionState.DISCONNECTED) {
+                                if (cameraRole) beginIceRestart()
+                                else onStatus("Jaringan kamera terputus. Menunggu ICE restart dari kamera…")
+                            }
                         }
                     }
+                    PeerConnection.IceConnectionState.CONNECTED,
+                    PeerConnection.IceConnectionState.COMPLETED -> {
+                        disconnectJob?.cancel()
+                        disconnectJob = null
+                        restartTimeoutJob?.cancel()
+                        restartTimeoutJob = null
+                        restartInFlight = false
+                    }
+                    PeerConnection.IceConnectionState.FAILED -> {
+                        disconnectJob?.cancel()
+                        disconnectJob = null
+                        if (cameraRole) beginIceRestart()
+                        else onStatus("Jalur ICE gagal. Menunggu kamera melakukan ICE restart…")
+                    }
+                    else -> Unit
                 }
-                PeerConnection.IceConnectionState.CONNECTED,
-                PeerConnection.IceConnectionState.COMPLETED -> {
-                    disconnectJob?.cancel()
-                    disconnectJob = null
-                }
-                PeerConnection.IceConnectionState.FAILED -> {
-                    disconnectJob?.cancel()
-                    disconnectJob = null
-                    fail(IllegalStateException("Jalur jaringan WebRTC gagal. Silakan coba sambungkan kembali."))
-                }
-                else -> Unit
-            }
             }
             }
         },
@@ -236,6 +257,36 @@ class CctvCallController(
             scope.launch { if (!closed) fail(IllegalStateException(message)) }
         }
     )
+
+    /** Camera owner is the sole offerer for recovery, preventing offer glare. */
+    private fun beginIceRestart() {
+        if (closed || !cameraRole || restartInFlight) return
+        val id = sessionId ?: return
+        val activePeer = peer ?: return
+        restartInFlight = true
+        val revision = currentRevision + 1
+        currentRevision = revision
+        synchronized(candidateLock) {
+            remoteDescriptionReady = false
+            pendingCandidates.clear()
+        }
+        onStatus("Jaringan berubah. Menegosiasikan ulang jalur ICE…")
+        restartTimeoutJob?.cancel()
+        restartTimeoutJob = scope.launch {
+            delay(25_000)
+            if (!closed && restartInFlight && currentRevision == revision) {
+                fail(IllegalStateException("ICE restart tidak mendapat jawaban dalam 25 detik."))
+            }
+        }
+        activePeer.createIceRestartOffer { sdp ->
+            if (closed || currentRevision != revision) return@createIceRestartOffer
+            scope.launch {
+                runCatching { repository.publishOffer(id, sdp, revision) }
+                    .onSuccess { if (!closed) onStatus("ICE restart dikirim. Menunggu jawaban viewer…") }
+                    .onFailure { if (!closed) fail(it) }
+            }
+        }
+    }
 
     private fun publishCandidate(candidate: WebRtcIceCandidate, fromCamera: Boolean) {
         if (closed) return
@@ -250,7 +301,8 @@ class CctvCallController(
                         UUID.randomUUID().toString(),
                         candidate.sdp,
                         candidate.sdpMid,
-                        candidate.sdpMLineIndex
+                        candidate.sdpMLineIndex,
+                        currentRevision
                     )
                 )
             }.onFailure { fail(it) }
@@ -260,7 +312,8 @@ class CctvCallController(
     private fun addCandidate(candidate: CctvSignalingRepository.IceCandidate) {
         val applyNow = synchronized(candidateLock) {
             if (closed) return
-            if (!remoteDescriptionReady) {
+            if (candidate.revision < currentRevision) return
+            if (!remoteDescriptionReady || candidate.revision > currentRevision) {
                 pendingCandidates.add(candidate)
                 false
             } else true
@@ -272,7 +325,8 @@ class CctvCallController(
         val queued = synchronized(candidateLock) {
             if (closed) return
             remoteDescriptionReady = true
-            pendingCandidates.toList().also { pendingCandidates.clear() }
+            pendingCandidates.filter { it.revision == currentRevision }
+                .also { pendingCandidates.clear() }
         }
         queued.forEach(::addCandidateNow)
     }

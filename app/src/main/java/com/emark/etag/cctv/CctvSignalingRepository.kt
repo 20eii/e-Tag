@@ -25,7 +25,9 @@ class CctvSignalingRepository(
         val viewerUid: String,
         val status: String,
         val offerSdp: String?,
-        val answerSdp: String?
+        val answerSdp: String?,
+        val offerRevision: Int = 0,
+        val answerRevision: Int = -1
     )
 
     data class ViewerRequest(
@@ -41,7 +43,8 @@ class CctvSignalingRepository(
         val id: String,
         val sdp: String,
         val sdpMid: String?,
-        val sdpMLineIndex: Int
+        val sdpMLineIndex: Int,
+        val revision: Int = 0
     )
 
     fun currentUid(): String = auth.currentUser?.uid
@@ -228,7 +231,9 @@ class CctvSignalingRepository(
             "updatedAt" to FieldValue.serverTimestamp(),
             "expiresAt" to com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + SESSION_TTL_MS)),
             "offerSdp" to null,
-            "answerSdp" to null
+            "answerSdp" to null,
+            "offerRevision" to 0,
+            "answerRevision" to -1
         )).awaitResult()
         return id
     }
@@ -270,19 +275,23 @@ class CctvSignalingRepository(
             }
     }
 
-    suspend fun publishOffer(sessionId: String, sdp: String) {
-        require(sdp.isNotBlank())
+    suspend fun publishOffer(sessionId: String, sdp: String, revision: Int) {
+        require(sdp.isNotBlank() && revision >= 0)
         updateSession(sessionId, mapOf(
             "offerSdp" to sdp,
+            "answerSdp" to null,
+            "offerRevision" to revision,
+            "answerRevision" to -1,
             "status" to OFFER_READY,
             "updatedAt" to FieldValue.serverTimestamp()
         ))
     }
 
-    suspend fun publishAnswer(sessionId: String, sdp: String) {
-        require(sdp.isNotBlank())
+    suspend fun publishAnswer(sessionId: String, sdp: String, revision: Int) {
+        require(sdp.isNotBlank() && revision >= 0)
         updateSession(sessionId, mapOf(
             "answerSdp" to sdp,
+            "answerRevision" to revision,
             "status" to ANSWER_READY,
             "updatedAt" to FieldValue.serverTimestamp()
         ))
@@ -301,6 +310,7 @@ class CctvSignalingRepository(
             "sdp" to candidate.sdp,
             "sdpMid" to candidate.sdpMid,
             "sdpMLineIndex" to candidate.sdpMLineIndex,
+            "revision" to candidate.revision,
             "createdAt" to FieldValue.serverTimestamp()
         )
         firestore.collection(SESSIONS).document(sessionId).collection(collection)
@@ -321,7 +331,8 @@ class CctvSignalingRepository(
                     val sdp = doc.getString("sdp") ?: return@forEach
                     onCandidate(IceCandidate(
                         doc.id, sdp, doc.getString("sdpMid"),
-                        (doc.getLong("sdpMLineIndex") ?: 0L).toInt()
+                        (doc.getLong("sdpMLineIndex") ?: 0L).toInt(),
+                        (doc.getLong("revision") ?: 0L).toInt()
                     ))
                 }
             }
@@ -366,7 +377,9 @@ class CctvSignalingRepository(
         val owner = getString("ownerUid") ?: return null
         val viewer = getString("viewerUid") ?: return null
         return Session(id, owner, viewer, getString("status") ?: WAITING_OFFER,
-            getString("offerSdp"), getString("answerSdp"))
+            getString("offerSdp"), getString("answerSdp"),
+            (getLong("offerRevision") ?: 0L).toInt(),
+            (getLong("answerRevision") ?: -1L).toInt())
     }
 
     private companion object {
