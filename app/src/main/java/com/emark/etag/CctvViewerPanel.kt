@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,7 +60,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     var requestListener by remember { mutableStateOf<ListenerRegistration?>(null) }
     var call by remember { mutableStateOf<CctvCallController?>(null) }
     var remoteTrack by remember { mutableStateOf<VideoTrack?>(null) }
-    var status by remember { mutableStateOf("Kamera tertaut siap ditonton.") }
+    var status by remember { mutableStateOf("Memeriksa status kamera tertaut…") }
+    val cameraOnline = remember { mutableStateMapOf<String, Boolean?>() }
     var busy by remember { mutableStateOf(false) }
     var selectedOwnerUid by remember { mutableStateOf<String?>(null) }
     var retryArmed by remember { mutableStateOf(false) }
@@ -103,7 +105,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
         busy = false
     }
 
-    var scheduleRetry: () -> Unit = {}
+    // Failed attempts never loop silently. The user retries with one explicit tap.
+    var scheduleRetry: () -> Unit = { retryArmed = false }
 
     fun cancelLateRequest(id: String) {
         runCatching {
@@ -133,7 +136,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                     requestId = id
                     requestTimeoutJob?.cancel()
                     requestTimeoutJob = scope.launch {
-                        delay(110_000)
+                        delay(45_000)
                         if (requestId == id && call == null) {
                             // Do not abandon a pending Firestore request: the camera may
                             // still be preparing WebRTC. Cancel it transactionally first.
@@ -153,8 +156,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                         requestListener = null
                                         requestId = null
                                         busy = false
-                                        status = "HP kamera belum merespons. Menjadwalkan permintaan ulang…"
-                                        if (retryArmed) scheduleRetry()
+                                        retryArmed = false
+                                        status = "HP kamera tidak merespons. Periksa KAMERA SIAGA lalu coba lagi."
                                         break
                                     }
                                     else -> {
@@ -177,10 +180,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                             requestListener = null
                             requestId = null
                             busy = false
-                            if (retryArmed) {
-                                status = "Permintaan berakhir. Menjadwalkan sambung ulang…"
-                                scheduleRetry()
-                            } else status = "Permintaan CCTV tidak ditemukan atau sudah berakhir."
+                            retryArmed = false
+                            status = "Permintaan berakhir. Ketuk LIHAT LIVE untuk mencoba lagi."
                             return@observeViewerRequest
                         }
                         when (request.status) {
@@ -212,8 +213,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                             remoteTrack = null
                                             requestId = null
                                             busy = false
-                                            status = "CCTV terputus: $error. Menjadwalkan sambung ulang…"
-                                            scheduleRetry()
+                                            retryArmed = false
+                                            status = "CCTV terputus: $error. Ketuk LIHAT LIVE untuk mencoba lagi."
                                         },
                                         onSessionEnded = onSessionEnded@{
                                             if (call !== controllerRef.get() || requestId != id) return@onSessionEnded
@@ -223,8 +224,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                             remoteTrack = null
                                             requestId = null
                                             busy = false
-                                            status = "Sesi CCTV berakhir. Menjadwalkan sambung ulang…"
-                                            scheduleRetry()
+                                            retryArmed = false
+                                            status = "Sesi CCTV berakhir. Ketuk LIHAT LIVE untuk mencoba lagi."
                                         },
                                         onPairRevoked = {
                                             retryArmed = false
@@ -263,8 +264,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                 .onFailure {
                     if (requestGeneration != attemptGeneration) return@onFailure
                     busy = false
-                    status = "Gagal meminta CCTV: ${it.localizedMessage ?: "Firebase error"}. Menjadwalkan sambung ulang…"
-                    scheduleRetry()
+                    retryArmed = false
+                    status = "Gagal meminta CCTV: ${it.localizedMessage ?: "Firebase error"}. Periksa internet lalu coba lagi."
                 }
         }
     }
@@ -320,6 +321,15 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
         }
         clearCurrentAttempt(closeRemote = true)
         status = "Tayangan dihentikan."
+    }
+
+    DisposableEffect(cameras, signaling) {
+        val listeners = cameras.map { camera ->
+            signaling.observeCameraPresence(camera.ownerUid) { online ->
+                cameraOnline[camera.ownerUid] = online
+            }
+        }
+        onDispose { listeners.forEach { it.remove() } }
     }
 
     DisposableEffect(connectivity) {
@@ -397,10 +407,19 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Kamera saya", color = Color.White, fontSize = 13.sp)
-                        Text("Siap untuk tayangan langsung", color = ViewerPanelMuted, fontSize = 11.sp)
+                        val online = cameraOnline[camera.ownerUid]
+                        Text(
+                            when (online) {
+                                true -> "Online • KAMERA SIAGA aktif"
+                                false -> "Offline • aktifkan KAMERA SIAGA"
+                                null -> "Memeriksa status kamera…"
+                            },
+                            color = if (online == true) Color(0xFF63DFA5) else ViewerPanelMuted,
+                            fontSize = 11.sp
+                        )
                     }
                     Button(
-                        enabled = !busy && call == null && requestId == null,
+                        enabled = cameraOnline[camera.ownerUid] == true && !busy && call == null && requestId == null,
                         onClick = {
                             retryArmed = true
                             startRequest(camera.ownerUid)
