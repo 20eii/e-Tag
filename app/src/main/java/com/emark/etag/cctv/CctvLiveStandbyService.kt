@@ -87,15 +87,24 @@ class CctvLiveStandbyService : LifecycleService() {
                     activeCall = call
                     call.startAsCamera(request.viewerUid) { sessionId ->
                         lifecycleScope.launch {
+                            // The service may stop while WebRTC is creating its offer.
+                            if (stopped || activeCall !== call) {
+                                call.close(closeRemoteSession = true)
+                                return@launch
+                            }
                             runCatching {
                                 signaling.attachSessionToRequest(request.id, sessionId)
                             }.onSuccess {
+                                if (stopped || activeCall !== call) {
+                                    call.close(closeRemoteSession = true)
+                                    return@onSuccess
+                                }
                                 updateNotification("CCTV remote siap • menunggu viewer")
                             }.onFailure { error ->
-                                updateNotification("Permintaan CCTV gagal: ${error.localizedMessage ?: "kesalahan"}")
+                                if (!stopped) updateNotification("Permintaan CCTV gagal: ${error.localizedMessage ?: "kesalahan"}")
                                 call.close(closeRemoteSession = true)
                                 if (activeCall === call) activeCall = null
-                                activeRequestId = null
+                                if (activeRequestId == request.id) activeRequestId = null
                             }
                         }
                     }
