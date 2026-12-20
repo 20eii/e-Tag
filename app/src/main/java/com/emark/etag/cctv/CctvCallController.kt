@@ -427,4 +427,4 @@ private fun extractSdpIceUfrag(sdp: String): String? =
     Regex("(?m)^a=ice-ufrag:([^\\r\\n]+)").find(sdp)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
 
 private fun extractCandidateIceUfrag(candidateSdp: String): String? =
-    Regex("(?:^|\\\\s)ufrag\\\\s+([^\\\\s]+)").find(candidateSdp)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+    Regex("(?:^|\\s)ufrag\\s+([^\\s]+)").find(candidateSdp)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
