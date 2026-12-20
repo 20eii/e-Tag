@@ -111,6 +111,7 @@ service cloud.firestore {
       allow list: if request.auth != null && resource.data.ownerUid == request.auth.uid;
       allow update: if request.auth != null
         && request.auth.uid == resource.data.ownerUid
+        && activePair(resource.data.ownerUid, resource.data.viewerUid)
         && resource.data.status == 'pending'
         && resource.data.expiresAt > request.time
         && request.resource.data.ownerUid == resource.data.ownerUid
@@ -153,32 +154,53 @@ service cloud.firestore {
         && request.resource.data.offerSdp == null
         && request.resource.data.answerSdp == null;
 
-      allow get, list: if isParticipant() && resource.data.expiresAt > request.time;
+      // Session metadata is readable only while the exact device pair remains active.
+      // A closed session remains readable so both endpoints receive the close event.
+      allow get, list: if isParticipant()
+        && resource.data.expiresAt > request.time
+        && (paired(resource.data.ownerUid, resource.data.viewerUid)
+          || resource.data.status == 'closed');
 
       allow update: if isParticipant()
+        && request.resource.data.keys().hasOnly(['ownerUid','viewerUid','status','createdAt','updatedAt','expiresAt','offerSdp','answerSdp'])
         && request.resource.data.ownerUid == resource.data.ownerUid
         && request.resource.data.viewerUid == resource.data.viewerUid
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.expiresAt == resource.data.expiresAt
         && request.resource.data.updatedAt == request.time
         && (
-          (request.auth.uid == resource.data.ownerUid
+          (paired(resource.data.ownerUid, resource.data.viewerUid)
+            && request.auth.uid == resource.data.ownerUid
             && resource.data.status == 'waiting_offer'
             && request.resource.data.status == 'offer_ready'
             && request.resource.data.offerSdp is string
             && request.resource.data.offerSdp.size() > 0
-            && request.resource.data.answerSdp == null)
+            && request.resource.data.answerSdp == null
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status','offerSdp','updatedAt']))
           ||
-          (request.auth.uid == resource.data.viewerUid
+          (paired(resource.data.ownerUid, resource.data.viewerUid)
+            && request.auth.uid == resource.data.viewerUid
             && resource.data.status == 'offer_ready'
             && request.resource.data.status == 'answer_ready'
             && request.resource.data.offerSdp == resource.data.offerSdp
             && request.resource.data.answerSdp is string
-            && request.resource.data.answerSdp.size() > 0)
+            && request.resource.data.answerSdp.size() > 0
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status','answerSdp','updatedAt']))
           ||
           (request.resource.data.status == 'closed'
-            && request.resource.data.offerSdp == resource.data.offerSdp
-            && request.resource.data.answerSdp == resource.data.answerSdp)
+            && (
+              (request.resource.data.offerSdp == resource.data.offerSdp
+                && request.resource.data.answerSdp == resource.data.answerSdp
+                && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['status','updatedAt']))
+              ||
+              (request.resource.data.offerSdp == null
+                && request.resource.data.answerSdp == null
+                && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['status','updatedAt','offerSdp','answerSdp']))
+            ))
         );
 
       allow delete: if isParticipant();
@@ -187,7 +209,11 @@ service cloud.firestore {
         function validSession() {
           return exists(/databases/$(database)/documents/cctv_sessions/$(sessionId))
             && get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.expiresAt > request.time
-            && get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.status != 'closed';
+            && get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.status != 'closed'
+            && paired(
+              get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.ownerUid,
+              get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.viewerUid
+            );
         }
         function sessionOwner() {
           return get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.ownerUid;

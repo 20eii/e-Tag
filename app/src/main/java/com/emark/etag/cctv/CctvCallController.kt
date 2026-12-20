@@ -11,6 +11,7 @@ import org.webrtc.PeerConnection
 import org.webrtc.VideoTrack
 import org.webrtc.EglBase
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Coordinates the SDP/ICE exchange for one explicitly initiated CCTV call.
@@ -27,17 +28,18 @@ class CctvCallController(
     private val onSessionEnded: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
-    private var peer: CctvWebRtcPeer? = null
+    @Volatile private var peer: CctvWebRtcPeer? = null
     private var sessionListener: ListenerRegistration? = null
     private var candidateListener: ListenerRegistration? = null
-    private var sessionId: String? = null
-    private var remoteDescriptionApplied = false
-    private var remoteDescriptionReady = false
+    @Volatile private var sessionId: String? = null
+    private val remoteDescriptionApplied = AtomicBoolean(false)
+    private val answerPublished = AtomicBoolean(false)
+    @Volatile private var remoteDescriptionReady = false
+    private val candidateLock = Any()
     private val pendingCandidates = mutableListOf<CctvSignalingRepository.IceCandidate>()
-    private var answerPublished = false
     @Volatile private var closed = false
-    private var disconnectJob: Job? = null
-    private var lastIceState: PeerConnection.IceConnectionState? = null
+    @Volatile private var disconnectJob: Job? = null
+    @Volatile private var lastIceState: PeerConnection.IceConnectionState? = null
 
     /** Called only after the camera owner explicitly enables CCTV for this viewer. */
     fun startAsCamera(viewerUid: String, onSessionReady: (String) -> Unit) {
@@ -64,10 +66,9 @@ class CctvCallController(
                         return@observeSession
                     }
                     val answer = session.answerSdp ?: return@observeSession
-                    if (session.status == "answer_ready" && !remoteDescriptionApplied) {
-                        remoteDescriptionApplied = true
+                    if (session.status == "answer_ready" &&
+                        remoteDescriptionApplied.compareAndSet(false, true)) {
                         peer?.setRemoteDescription(isOffer = false, sdp = answer) {
-                            remoteDescriptionReady = true
                             flushPendingCandidates()
                             onStatus("Jawaban viewer diterima. Menghubungkan video…")
                         }
@@ -116,13 +117,11 @@ class CctvCallController(
                         return@observeSession
                     }
                     val offer = updated.offerSdp ?: return@observeSession
-                    if (updated.status == "offer_ready" && !remoteDescriptionApplied) {
-                        remoteDescriptionApplied = true
+                    if (updated.status == "offer_ready" &&
+                        remoteDescriptionApplied.compareAndSet(false, true)) {
                         peer?.setRemoteDescription(isOffer = true, sdp = offer) {
-                            remoteDescriptionReady = true
                             flushPendingCandidates()
-                            if (answerPublished) return@setRemoteDescription
-                            answerPublished = true
+                            if (!answerPublished.compareAndSet(false, true)) return@setRemoteDescription
                             if (closed) return@setRemoteDescription
                             peer?.createAnswer { answer ->
                                 if (closed) return@createAnswer
@@ -146,6 +145,7 @@ class CctvCallController(
     fun close(closeRemoteSession: Boolean = false) {
         if (closed) return
         closed = true
+        synchronized(candidateLock) { pendingCandidates.clear() }
         disconnectJob?.cancel()
         disconnectJob = null
         sessionListener?.remove()
@@ -164,8 +164,11 @@ class CctvCallController(
         context = appContext,
         captureLocalVideo = capture,
         onLocalIceCandidate = { candidate -> publishCandidate(candidate, capture) },
-        onRemoteVideoTrack = { track -> if (!closed) onRemoteVideoTrack(track) },
+        onRemoteVideoTrack = { track ->
+            scope.launch { if (!closed) onRemoteVideoTrack(track) }
+        },
         onConnectionState = { state ->
+            scope.launch {
             if (!closed) {
             lastIceState = state
             onStatus(stateLabel(state))
@@ -192,8 +195,11 @@ class CctvCallController(
                 else -> Unit
             }
             }
+            }
         },
-        onError = { message -> if (!closed) fail(IllegalStateException(message)) }
+        onError = { message ->
+            scope.launch { if (!closed) fail(IllegalStateException(message)) }
+        }
     )
 
     private fun publishCandidate(candidate: WebRtcIceCandidate, fromCamera: Boolean) {
@@ -217,18 +223,22 @@ class CctvCallController(
     }
 
     private fun addCandidate(candidate: CctvSignalingRepository.IceCandidate) {
-        if (closed) return
-        if (!remoteDescriptionReady) {
-            pendingCandidates.add(candidate)
-            return
+        val applyNow = synchronized(candidateLock) {
+            if (closed) return
+            if (!remoteDescriptionReady) {
+                pendingCandidates.add(candidate)
+                false
+            } else true
         }
-        addCandidateNow(candidate)
+        if (applyNow) addCandidateNow(candidate)
     }
 
     private fun flushPendingCandidates() {
-        if (closed) return
-        val queued = pendingCandidates.toList()
-        pendingCandidates.clear()
+        val queued = synchronized(candidateLock) {
+            if (closed) return
+            remoteDescriptionReady = true
+            pendingCandidates.toList().also { pendingCandidates.clear() }
+        }
         queued.forEach(::addCandidateNow)
     }
 

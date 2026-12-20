@@ -115,17 +115,55 @@ class PairingRepository(
             }
     }
 
+    /**
+     * Revoke one viewer atomically with cleanup of its pending requests and live sessions.
+     * Closed session documents retain no SDP, while Firestore Rules block all later ICE access.
+     */
     suspend fun revokeViewer(viewerUid: String) {
         val ownerUid = ensureSignedIn()
-        require(viewerUid.isNotBlank() && viewerUid != ownerUid)
-        val ref = firestore.collection(PAIRS_COLLECTION).document("${ownerUid}_${viewerUid}")
-        val snapshot = ref.get().awaitResult()
-        require(snapshot.exists() && snapshot.getString("ownerUid") == ownerUid
-            && snapshot.getString("viewerUid") == viewerUid
-            && snapshot.getString("status") == PAIR_ACTIVE) {
-            "Perangkat tertaut tidak ditemukan."
+        require(viewerUid.isNotBlank() && viewerUid != ownerUid) {
+            "Identitas viewer tidak valid."
         }
-        ref.delete().awaitResult()
+        val pairRef = firestore.collection(PAIRS_COLLECTION)
+            .document("${ownerUid}_${viewerUid}")
+        val requestsQuery = firestore.collection(REQUESTS)
+            .whereEqualTo("ownerUid", ownerUid)
+            .whereEqualTo("viewerUid", viewerUid)
+        val sessionsQuery = firestore.collection(SESSIONS)
+            .whereEqualTo("ownerUid", ownerUid)
+            .whereEqualTo("viewerUid", viewerUid)
+
+        firestore.runTransaction { transaction ->
+            val pair = transaction.get(pairRef)
+            check(pair.exists()
+                && pair.getString("ownerUid") == ownerUid
+                && pair.getString("viewerUid") == viewerUid
+                && pair.getString("status") == PAIR_ACTIVE
+            ) { "Perangkat tertaut tidak ditemukan atau sudah dicabut." }
+
+            val requests = transaction.get(requestsQuery)
+            val sessions = transaction.get(sessionsQuery)
+            val writeCount = 1 + requests.size() + sessions.size()
+            check(writeCount <= 450) {
+                "Terlalu banyak sesi historis untuk dicabut sekaligus. Hubungi dukungan."
+            }
+
+            requests.documents.forEach { transaction.delete(it.reference) }
+            sessions.documents.forEach { session ->
+                if (session.getString("status") != "closed"
+                    || session.getString("offerSdp") != null
+                    || session.getString("answerSdp") != null) {
+                    transaction.update(session.reference, mapOf(
+                        "status" to "closed",
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                        "offerSdp" to null,
+                        "answerSdp" to null
+                    ))
+                }
+            }
+            transaction.delete(pairRef)
+            true
+        }.awaitResult()
     }
 
     private fun String.sha256Hex(): String = MessageDigest.getInstance("SHA-256")
@@ -135,6 +173,8 @@ class PairingRepository(
     private companion object {
         const val COLLECTION = "cctv_pairing"
         const val PAIRS_COLLECTION = "cctv_pairs"
+        const val REQUESTS = "cctv_requests"
+        const val SESSIONS = "cctv_sessions"
         const val CODE_TTL_MINUTES = 5L
         const val STATUS_PENDING = "pending"
         const val STATUS_PAIRED = "paired"

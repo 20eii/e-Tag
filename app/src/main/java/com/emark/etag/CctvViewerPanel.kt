@@ -127,6 +127,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                         }
                     }
                     requestListener = signaling.observeViewerRequest(id) { request ->
+                        // Ignore late snapshots from a request that has already been replaced.
+                        if (requestId != id) return@observeViewerRequest
                         if (request == null) {
                             requestTimeoutJob?.cancel()
                             requestTimeoutJob = null
@@ -147,16 +149,22 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                 requestTimeoutJob = null
                                 val sessionId = request.sessionId
                                 if (sessionId != null && call == null) {
-                                    val controller = CctvCallController(
+                                    lateinit var controller: CctvCallController
+                                    controller = CctvCallController(
                                         context = context,
                                         repository = signaling,
                                         scope = scope,
-                                        onStatus = { status = it },
-                                        onRemoteVideoTrack = {
-                                            remoteTrack = it
-                                            status = "CCTV TERHUBUNG"
+                                        onStatus = { message ->
+                                            if (call === controller && requestId == id) status = message
                                         },
-                                        onError = { error ->
+                                        onRemoteVideoTrack = { track ->
+                                            if (call === controller && requestId == id) {
+                                                remoteTrack = track
+                                                status = "CCTV TERHUBUNG"
+                                            }
+                                        },
+                                        onError = onError@{ error ->
+                                            if (call !== controller || requestId != id) return@onError
                                             requestListener?.remove()
                                             requestListener = null
                                             call = null
@@ -166,7 +174,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                             status = "CCTV terputus: $error. Menjadwalkan sambung ulang…"
                                             scheduleRetry()
                                         },
-                                        onSessionEnded = {
+                                        onSessionEnded = onSessionEnded@{
+                                            if (call !== controller || requestId != id) return@onSessionEnded
                                             requestListener?.remove()
                                             requestListener = null
                                             call = null
