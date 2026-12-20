@@ -57,23 +57,6 @@ fun CctvCameraScreen() {
         }
     }
 
-    fun requestCameraAndNotifications() {
-        val cameraGranted = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!cameraGranted) {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        } else if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(
-                context, Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            startRemoteStandby()
-        }
-    }
-
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -92,6 +75,23 @@ fun CctvCameraScreen() {
             else startRemoteStandby()
         } else {
             status = "Izin kamera ditolak. Aktifkan izin Kamera untuk memakai CCTV remote."
+        }
+    }
+
+    fun requestCameraAndNotifications() {
+        val cameraGranted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!cameraGranted) {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        } else if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            startRemoteStandby()
         }
     }
 
