@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -330,6 +331,15 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
             }
         }
         onDispose { listeners.forEach { it.remove() } }
+    }
+
+    // Firestore cannot emit an event when a phone disappears abruptly.
+    // Expire the last "online" snapshot locally if no heartbeat refresh arrives.
+    LaunchedEffect(cameras, cameraOnline.toMap()) {
+        delay(65_000)
+        cameras.forEach { camera ->
+            if (cameraOnline[camera.ownerUid] == true) cameraOnline[camera.ownerUid] = false
+        }
     }
 
     DisposableEffect(connectivity) {
