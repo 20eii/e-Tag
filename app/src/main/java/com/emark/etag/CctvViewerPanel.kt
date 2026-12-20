@@ -405,10 +405,6 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                     if (track != null && view != null) track.addSink(view)
                     onDispose { if (track != null && view != null) track.removeSink(view) }
                 }
-                DisposableEffect(renderer) {
-                    val view = renderer
-                    onDispose { view?.release() }
-                }
             }
             Text(status, color = ViewerPanelMuted, fontSize = 12.sp)
             if (requestId != null || call != null || retryArmed) {
