@@ -6,7 +6,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import org.webrtc.IceCandidate as WebRtcIceCandidate
 import org.webrtc.PeerConnection
 import org.webrtc.VideoTrack
