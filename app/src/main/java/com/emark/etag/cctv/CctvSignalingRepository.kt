@@ -271,6 +271,7 @@ class CctvSignalingRepository(
         check(session.exists() && (session.getString("ownerUid") == uid || session.getString("viewerUid") == uid)) {
             "Tidak memiliki akses ke sesi CCTV."
         }
+        check(session.getString("status") != CLOSED) { "Sesi CCTV sudah ditutup." }
         val collection = if (fromCamera) CAMERA_CANDIDATES else VIEWER_CANDIDATES
         val data = mapOf(
             "sdp" to candidate.sdp,
