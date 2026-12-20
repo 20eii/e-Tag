@@ -46,7 +46,7 @@ class CctvCallController(
             runCatching {
                 val id = repository.createCameraSession(viewerUid)
                 if (closed) {
-                    runCatching { repository.closeSession(id) }
+                    runCatching { repository.closeSessionAsync(id) }
                     return@launch
                 }
                 sessionId = id
@@ -81,7 +81,7 @@ class CctvCallController(
                         runCatching { repository.publishOffer(id, sdp) }
                             .onSuccess {
                                 if (closed) {
-                                    scope.launch { runCatching { repository.closeSession(id) } }
+                                    runCatching { repository.closeSessionAsync(id) }
                                     return@onSuccess
                                 }
                                 onStatus("Menunggu viewer menerima CCTV…")
@@ -155,7 +155,7 @@ class CctvCallController(
         peer?.close()
         peer = null
         if (closeRemoteSession) {
-            sessionId?.let { id -> scope.launch { runCatching { repository.closeSession(id) } } }
+            sessionId?.let { id -> runCatching { repository.closeSessionAsync(id) } }
         }
         sessionId = null
     }
