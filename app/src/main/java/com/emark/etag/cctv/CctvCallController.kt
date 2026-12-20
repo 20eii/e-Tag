@@ -45,6 +45,10 @@ class CctvCallController(
         scope.launch {
             runCatching {
                 val id = repository.createCameraSession(viewerUid)
+                if (closed) {
+                    runCatching { repository.closeSession(id) }
+                    return@launch
+                }
                 sessionId = id
                 peer = createPeer(capture = true)
                 candidateListener = repository.observeIceCandidates(id, fromCamera = true) { candidate ->
@@ -69,14 +73,21 @@ class CctvCallController(
                         }
                     }
                 }
+                if (closed) return@launch
                 peer?.createOffer { sdp ->
+                    if (closed) return@createOffer
                     scope.launch {
+                        if (closed) return@launch
                         runCatching { repository.publishOffer(id, sdp) }
                             .onSuccess {
+                                if (closed) {
+                                    scope.launch { runCatching { repository.closeSession(id) } }
+                                    return@onSuccess
+                                }
                                 onStatus("Menunggu viewer menerima CCTV…")
                                 onSessionReady(id)
                             }
-                            .onFailure { fail(it) }
+                            .onFailure { if (!closed) fail(it) }
                     }
                 }
             }.onFailure { fail(it) }
@@ -89,6 +100,7 @@ class CctvCallController(
         scope.launch {
             runCatching {
                 val session = repository.joinCameraSession(id)
+                if (closed) return@launch
                 sessionId = session.id
                 peer = createPeer(capture = false)
                 candidateListener = repository.observeIceCandidates(id, fromCamera = false) { candidate ->
@@ -111,11 +123,14 @@ class CctvCallController(
                             flushPendingCandidates()
                             if (answerPublished) return@setRemoteDescription
                             answerPublished = true
+                            if (closed) return@setRemoteDescription
                             peer?.createAnswer { answer ->
+                                if (closed) return@createAnswer
                                 scope.launch {
+                                    if (closed) return@launch
                                     runCatching { repository.publishAnswer(id, answer) }
-                                        .onSuccess { onStatus("Jawaban terkirim. Menunggu video CCTV…") }
-                                        .onFailure { fail(it) }
+                                        .onSuccess { if (!closed) onStatus("Jawaban terkirim. Menunggu video CCTV…") }
+                                        .onFailure { if (!closed) fail(it) }
                                 }
                             }
                         }
