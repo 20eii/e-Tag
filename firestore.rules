@@ -186,7 +186,8 @@ service cloud.firestore {
       match /{candidateCollection}/{candidateId} {
         function validSession() {
           return exists(/databases/$(database)/documents/cctv_sessions/$(sessionId))
-            && get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.expiresAt > request.time;
+            && get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.expiresAt > request.time
+            && get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.status != 'closed';
         }
         function sessionOwner() {
           return get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.ownerUid;
