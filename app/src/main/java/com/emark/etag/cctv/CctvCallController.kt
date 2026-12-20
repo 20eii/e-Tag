@@ -35,7 +35,7 @@ class CctvCallController(
     private var remoteDescriptionReady = false
     private val pendingCandidates = mutableListOf<CctvSignalingRepository.IceCandidate>()
     private var answerPublished = false
-    private var closed = false
+    @Volatile private var closed = false
     private var disconnectJob: Job? = null
     private var lastIceState: PeerConnection.IceConnectionState? = null
 
@@ -166,6 +166,7 @@ class CctvCallController(
         onLocalIceCandidate = { candidate -> publishCandidate(candidate, capture) },
         onRemoteVideoTrack = onRemoteVideoTrack,
         onConnectionState = { state ->
+            if (!closed) {
             lastIceState = state
             onStatus(stateLabel(state))
             when (state) {
@@ -190,13 +191,16 @@ class CctvCallController(
                 }
                 else -> Unit
             }
+            }
         },
-        onError = { message -> fail(IllegalStateException(message)) }
+        onError = { message -> if (!closed) fail(IllegalStateException(message)) }
     )
 
     private fun publishCandidate(candidate: WebRtcIceCandidate, fromCamera: Boolean) {
+        if (closed) return
         val id = sessionId ?: return
         scope.launch {
+            if (closed) return@launch
             runCatching {
                 repository.addIceCandidate(
                     id,
@@ -213,6 +217,7 @@ class CctvCallController(
     }
 
     private fun addCandidate(candidate: CctvSignalingRepository.IceCandidate) {
+        if (closed) return
         if (!remoteDescriptionReady) {
             pendingCandidates.add(candidate)
             return
@@ -221,12 +226,14 @@ class CctvCallController(
     }
 
     private fun flushPendingCandidates() {
+        if (closed) return
         val queued = pendingCandidates.toList()
         pendingCandidates.clear()
         queued.forEach(::addCandidateNow)
     }
 
     private fun addCandidateNow(candidate: CctvSignalingRepository.IceCandidate) {
+        if (closed) return
         val remote = peer ?: return
         val accepted = remote.addRemoteIceCandidate(
             WebRtcIceCandidate(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp)
