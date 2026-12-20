@@ -148,11 +148,14 @@ class CctvSignalingRepository(
             check(snapshot.exists() &&
                 (snapshot.getString("ownerUid") == uid || snapshot.getString("viewerUid") == uid)
             ) { "Tidak memiliki akses ke sesi CCTV ini." }
-            check(snapshot.getString("status") != CLOSED) { "Sesi CCTV sudah ditutup." }
+            if (snapshot.getString("status") == CLOSED) {
+                return@runTransaction false
+            }
             transaction.update(ref, mapOf(
                 "status" to CLOSED,
                 "updatedAt" to FieldValue.serverTimestamp()
             ))
+            true
         }
 
     suspend fun cancelViewerRequest(requestId: String): RequestCancellation {
@@ -304,10 +307,20 @@ class CctvSignalingRepository(
     }
 
     suspend fun closeSession(sessionId: String) {
-        updateSession(sessionId, mapOf(
-            "status" to CLOSED,
-            "updatedAt" to FieldValue.serverTimestamp()
-        ))
+        val uid = requireUid()
+        val ref = firestore.collection(SESSIONS).document(sessionId)
+        firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(ref)
+            check(snapshot.exists() &&
+                (snapshot.getString("ownerUid") == uid || snapshot.getString("viewerUid") == uid)
+            ) { "Tidak memiliki akses ke sesi CCTV." }
+            if (snapshot.getString("status") == CLOSED) return@runTransaction false
+            transaction.update(ref, mapOf(
+                "status" to CLOSED,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ))
+            true
+        }.awaitResult()
     }
 
     private suspend fun updateSession(sessionId: String, values: Map<String, Any?>) {
