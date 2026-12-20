@@ -10,9 +10,12 @@ import org.webrtc.PeerConnection
  * best-effort when the app is configured STUN-only.
  */
 internal object CctvIceConfig {
+    // Keep providers independent so ICE has a fallback if one STUN network is unreachable.
+    // These entries are STUN-only: no TURN relay, credentials, or media-server dependency.
     val stunUrls = listOf(
         "stun:stun.l.google.com:19302",
-        "stun:stun1.l.google.com:19302"
+        "stun:stun1.l.google.com:19302",
+        "stun:stun.cloudflare.com:3478"
     )
 }
 
