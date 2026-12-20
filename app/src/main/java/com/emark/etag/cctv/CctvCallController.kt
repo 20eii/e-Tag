@@ -39,6 +39,7 @@ class CctvCallController(
     @Volatile private var cameraRole = false
     @Volatile private var currentRevision = 0
     @Volatile private var lastRemoteDescriptionRevision = -1
+    @Volatile private var applyingRemoteDescriptionRevision = -1
     @Volatile private var restartInFlight = false
     @Volatile private var restartAttempts = 0
     @Volatile private var restartTimeoutJob: Job? = null
@@ -90,9 +91,12 @@ class CctvCallController(
                     val answer = session.answerSdp ?: return@observeSession
                     if (session.status == "answer_ready" &&
                         session.answerRevision == currentRevision &&
-                        session.answerRevision > lastRemoteDescriptionRevision) {
+                        session.answerRevision > lastRemoteDescriptionRevision &&
+                        session.answerRevision != applyingRemoteDescriptionRevision) {
+                        applyingRemoteDescriptionRevision = session.answerRevision
                         peer?.setRemoteDescription(isOffer = false, sdp = answer) {
                             lastRemoteDescriptionRevision = session.answerRevision
+                            applyingRemoteDescriptionRevision = -1
                             restartTimeoutJob?.cancel()
                             restartTimeoutJob = null
                             restartInFlight = false
@@ -158,14 +162,18 @@ class CctvCallController(
                     }
                     val offer = updated.offerSdp ?: return@observeSession
                     val revision = updated.offerRevision
-                    if (updated.status == "offer_ready" && revision > lastRemoteDescriptionRevision) {
+                    if (updated.status == "offer_ready" &&
+                        revision > lastRemoteDescriptionRevision &&
+                        revision != applyingRemoteDescriptionRevision) {
                         currentRevision = revision
-                        lastRemoteDescriptionRevision = revision
+                        applyingRemoteDescriptionRevision = revision
                         synchronized(candidateLock) {
                             remoteDescriptionReady = false
                             pendingCandidates.removeAll { it.revision < revision }
                         }
                         peer?.setRemoteDescription(isOffer = true, sdp = offer) {
+                            lastRemoteDescriptionRevision = revision
+                            applyingRemoteDescriptionRevision = -1
                             flushPendingCandidates()
                             if (closed) return@setRemoteDescription
                             peer?.createAnswer { answer ->
