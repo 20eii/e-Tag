@@ -82,7 +82,7 @@ class CctvSignalingRepository(
         return firestore.collection(PRESENCE).document(ownerUid).addSnapshotListener { snapshot, error ->
             if (error != null) {
                 onError?.invoke(error.localizedMessage ?: "Gagal membaca status kamera.")
-                onChange(null, null)
+                onChange(false, null)
                 return@addSnapshotListener
             }
             val updatedAt = snapshot?.getTimestamp("updatedAt")?.toDate()?.time
