@@ -91,11 +91,11 @@ class CctvCallController(
                     if (session.status == "answer_ready" &&
                         session.answerRevision == currentRevision &&
                         session.answerRevision > lastRemoteDescriptionRevision) {
-                        lastRemoteDescriptionRevision = session.answerRevision
-                        restartTimeoutJob?.cancel()
-                        restartTimeoutJob = null
-                        restartInFlight = false
                         peer?.setRemoteDescription(isOffer = false, sdp = answer) {
+                            lastRemoteDescriptionRevision = session.answerRevision
+                            restartTimeoutJob?.cancel()
+                            restartTimeoutJob = null
+                            restartInFlight = false
                             flushPendingCandidates()
                             onStatus("Jawaban viewer diterima. Menghubungkan video…")
                         }

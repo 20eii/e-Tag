@@ -11,7 +11,7 @@ beforeEach(async () => {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db=ctx.firestore();
     await setDoc(doc(db,"cctv_pairs/ownerA_viewerB"),{ownerUid:"ownerA",viewerUid:"viewerB",pairingId:"pairing-token-a",status:"revoked",pairedAt:new Date(),revokedAt:new Date()});
-    await setDoc(doc(db,"cctv_sessions/sessionA"),{ownerUid:"ownerA",viewerUid:"viewerB",status:"answer_ready",createdAt:new Date(),updatedAt:new Date(),expiresAt:new Date(Date.now()+600000),offerSdp:"offer-secret",answerSdp:"answer-secret"});
+    await setDoc(doc(db,"cctv_sessions/sessionA"),{ownerUid:"ownerA",viewerUid:"viewerB",status:"answer_ready",createdAt:new Date(),updatedAt:new Date(),expiresAt:new Date(Date.now()+600000),offerSdp:"offer-secret",answerSdp:"answer-secret",offerRevision:0,answerRevision:0});
   });
 });
 test("both participants can observe revoked pair tombstone",async()=>{
@@ -51,4 +51,30 @@ test("only the owner can revoke an active pair and viewer can observe it",async(
     status:"revoked",revokedAt:serverTimestamp(),
   }));
   await assertSucceeds(getDoc(doc(viewer,"cctv_pairs/ownerA_viewerB")));
+});
+
+
+test("active CCTV session accepts a revisioned ICE restart offer and matching answer",async()=>{
+  await env.withSecurityRulesDisabled(async (ctx)=>{
+    await setDoc(doc(ctx.firestore(),"cctv_pairs/ownerA_viewerB"),{
+      ownerUid:"ownerA",viewerUid:"viewerB",pairingId:"pairing-token-active",
+      status:"active",pairedAt:new Date(),
+    });
+  });
+  const owner=env.authenticatedContext("ownerA").firestore();
+  const viewer=env.authenticatedContext("viewerB").firestore();
+  const session=doc(owner,"cctv_sessions/sessionA");
+  await assertSucceeds(updateDoc(session,{
+    status:"offer_ready",offerSdp:"ice-restart-offer",answerSdp:null,
+    offerRevision:1,answerRevision:-1,updatedAt:serverTimestamp(),
+  }));
+  await assertSucceeds(setDoc(doc(owner,"cctv_sessions/sessionA/camera_candidates/cameraIce1"),{
+    sdp:"candidate:camera-restart",sdpMid:"0",sdpMLineIndex:0,revision:1,createdAt:serverTimestamp(),
+  }));
+  await assertSucceeds(updateDoc(doc(viewer,"cctv_sessions/sessionA"),{
+    status:"answer_ready",answerSdp:"ice-restart-answer",answerRevision:1,updatedAt:serverTimestamp(),
+  }));
+  await assertSucceeds(setDoc(doc(viewer,"cctv_sessions/sessionA/viewer_candidates/viewerIce1"),{
+    sdp:"candidate:viewer-restart",sdpMid:"0",sdpMLineIndex:0,revision:1,createdAt:serverTimestamp(),
+  }));
 });
