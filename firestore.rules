@@ -269,13 +269,15 @@ service cloud.firestore {
           && (request.auth.uid == sessionOwner() || request.auth.uid == sessionViewer())
           && candidateCollection in ['camera_candidates','viewer_candidates'];
         allow create: if request.auth != null && validSession()
-          && request.resource.data.keys().hasAll(['sdp','sdpMid','sdpMLineIndex','createdAt','revision'])
-          && request.resource.data.keys().hasOnly(['sdp','sdpMid','sdpMLineIndex','createdAt','revision'])
+          && request.resource.data.keys().hasAll(['sdp','sdpMid','sdpMLineIndex','createdAt','revision','ufrag'])
+          && request.resource.data.keys().hasOnly(['sdp','sdpMid','sdpMLineIndex','createdAt','revision','ufrag'])
           && request.resource.data.sdp is string
           && request.resource.data.sdp.size() > 0
           && request.resource.data.sdpMLineIndex is int
           && request.resource.data.revision is int
           && request.resource.data.revision >= 0
+          && request.resource.data.ufrag is string
+          && request.resource.data.ufrag.size() > 0
           && request.resource.data.revision <= get(/databases/$(database)/documents/cctv_sessions/$(sessionId)).data.offerRevision + 1
           && request.resource.data.createdAt == request.time
           && ((candidateCollection == 'camera_candidates' && request.auth.uid == sessionOwner())
