@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.webrtc.IceCandidate as WebRtcIceCandidate
 import org.webrtc.PeerConnection
 import org.webrtc.VideoTrack
@@ -194,7 +195,9 @@ class CctvCallController(
     private suspend fun createPeer(capture: Boolean, ownerUid: String, viewerUid: String) = CctvWebRtcPeer(
         context = appContext,
         captureLocalVideo = capture,
-        iceServers = CctvIceServerProvider().fetch(ownerUid, viewerUid),
+        iceServers = withTimeout(25_000) {
+            CctvIceServerProvider().fetch(ownerUid, viewerUid)
+        },
         onLocalIceCandidate = { candidate -> publishCandidate(candidate, capture) },
         onRemoteVideoTrack = { track ->
             scope.launch { if (!closed) onRemoteVideoTrack(track) }

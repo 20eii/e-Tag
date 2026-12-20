@@ -33,7 +33,8 @@ class CctvSignalingRepository(
         val ownerUid: String,
         val viewerUid: String,
         val status: String,
-        val sessionId: String?
+        val sessionId: String?,
+        val expiresAtMillis: Long? = null
     )
 
     data class IceCandidate(
@@ -107,7 +108,7 @@ class CctvSignalingRepository(
                     val owner = doc.getString("ownerUid") ?: return@mapNotNull null
                     val viewer = doc.getString("viewerUid") ?: return@mapNotNull null
                     ViewerRequest(doc.id, owner, viewer, doc.getString("status") ?: REQUEST_PENDING,
-                        doc.getString("sessionId"))
+                        doc.getString("sessionId"), doc.getTimestamp("expiresAt")?.toDate()?.time)
                 })
             }
     }
@@ -156,6 +157,10 @@ class CctvSignalingRepository(
             }
         }
 
+    /** Camera owner removes a handled request so stale accepted/pending documents cannot linger. */
+    fun removeCameraRequestAsync(requestId: String) =
+        firestore.collection(REQUESTS).document(requestId).delete()
+
     fun closeSessionAsync(sessionId: String) =
         firestore.runTransaction { transaction ->
             val uid = auth.currentUser?.uid ?: error("Login Firebase diperlukan sebelum mengakses CCTV.")
@@ -201,7 +206,7 @@ class CctvSignalingRepository(
             val owner = snapshot?.getString("ownerUid") ?: return@addSnapshotListener onChange(null)
             val viewer = snapshot.getString("viewerUid") ?: return@addSnapshotListener onChange(null)
             onChange(ViewerRequest(snapshot.id, owner, viewer, snapshot.getString("status") ?: REQUEST_PENDING,
-                snapshot.getString("sessionId")))
+                snapshot.getString("sessionId"), snapshot.getTimestamp("expiresAt")?.toDate()?.time))
         }
     }
 

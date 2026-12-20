@@ -86,6 +86,10 @@ class CctvLiveStandbyService : LifecycleService() {
 
     private fun processNextRequest() {
         if (stopped || activeCall != null || activeRequestId != null) return
+        val now = System.currentTimeMillis()
+        pendingRequests.entries.removeAll { (_, item) ->
+            item.expiresAtMillis?.let { it <= now } != false
+        }
         val request = pendingRequests.values.firstOrNull() ?: return
         pendingRequests.remove(request.id)
         activeRequestId = request.id
@@ -105,13 +109,18 @@ class CctvLiveStandbyService : LifecycleService() {
                     if (!stopped) updateNotification("Koneksi CCTV gagal: $message")
                     activeCall = null
                     if (activeRequestId == request.id) activeRequestId = null
-                    processNextRequest()
+                    runCatching { signaling.removeCameraRequestAsync(request.id) }
+                    lifecycleScope.launch {
+                        kotlinx.coroutines.yield()
+                        processNextRequest()
+                    }
                 }
             },
             onSessionEnded = {
                 if (activeCall === call) {
                     activeCall = null
                     if (activeRequestId == request.id) activeRequestId = null
+                    runCatching { signaling.removeCameraRequestAsync(request.id) }
                     if (!stopped) updateNotification("CCTV remote aktif • menunggu permintaan viewer")
                     processNextRequest()
                 }
@@ -137,6 +146,7 @@ class CctvLiveStandbyService : LifecycleService() {
                         call.close(closeRemoteSession = true)
                         if (activeCall === call) activeCall = null
                         if (activeRequestId == request.id) activeRequestId = null
+                        runCatching { signaling.removeCameraRequestAsync(request.id) }
                         processNextRequest()
                     }
             }
@@ -150,6 +160,9 @@ class CctvLiveStandbyService : LifecycleService() {
         requestListener = null
         activeCall?.close(closeRemoteSession = true)
         activeCall = null
+        activeRequestId?.let { requestId ->
+            runCatching { signaling.removeCameraRequestAsync(requestId) }
+        }
         activeRequestId = null
         pendingRequests.clear()
         publishState(false, "CCTV remote dihentikan.")
@@ -214,6 +227,9 @@ class CctvLiveStandbyService : LifecycleService() {
         requestListener = null
         activeCall?.close(closeRemoteSession = true)
         activeCall = null
+        activeRequestId?.let { requestId ->
+            runCatching { signaling.removeCameraRequestAsync(requestId) }
+        }
         pendingRequests.clear()
         activeRequestId = null
         publishState(false, "Layanan CCTV remote terhenti.")
