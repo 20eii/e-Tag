@@ -98,6 +98,45 @@ class CctvSignalingRepository(
      */
     data class RequestCancellation(val status: String, val sessionId: String?)
 
+    /**
+     * Non-suspending cleanup path for Compose disposal. The returned Task is not tied
+     * to a composition coroutine, so navigation cannot cancel the Firestore write.
+     */
+    fun cancelViewerRequestAsync(requestId: String) =
+        firestore.runTransaction { transaction ->
+            val viewerUid = auth.currentUser?.uid ?: error("Login Firebase diperlukan sebelum mengakses CCTV.")
+            val ref = firestore.collection(REQUESTS).document(requestId)
+            val snapshot = transaction.get(ref)
+            if (!snapshot.exists()) {
+                return@runTransaction RequestCancellation(REQUEST_MISSING, null)
+            }
+            check(snapshot.getString("viewerUid") == viewerUid) {
+                "Tidak memiliki akses ke permintaan CCTV ini."
+            }
+            val currentStatus = snapshot.getString("status") ?: REQUEST_PENDING
+            if (currentStatus == REQUEST_PENDING) {
+                transaction.update(ref, "status", REQUEST_CANCELLED)
+                RequestCancellation(REQUEST_CANCELLED, null)
+            } else {
+                RequestCancellation(currentStatus, snapshot.getString("sessionId"))
+            }
+        }
+
+    fun closeSessionAsync(sessionId: String) =
+        firestore.runTransaction { transaction ->
+            val uid = auth.currentUser?.uid ?: error("Login Firebase diperlukan sebelum mengakses CCTV.")
+            val ref = firestore.collection(SESSIONS).document(sessionId)
+            val snapshot = transaction.get(ref)
+            check(snapshot.exists() &&
+                (snapshot.getString("ownerUid") == uid || snapshot.getString("viewerUid") == uid)
+            ) { "Tidak memiliki akses ke sesi CCTV ini." }
+            check(snapshot.getString("status") != CLOSED) { "Sesi CCTV sudah ditutup." }
+            transaction.update(ref, mapOf(
+                "status" to CLOSED,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ))
+        }
+
     suspend fun cancelViewerRequest(requestId: String): RequestCancellation {
         val viewerUid = requireUid()
         val ref = firestore.collection(REQUESTS).document(requestId)
