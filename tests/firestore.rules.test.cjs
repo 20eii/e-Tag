@@ -83,6 +83,50 @@ test("only the owner can revoke an active pair and viewer can observe it",async(
 });
 
 
+test("viewer can cancel only its own pending CCTV request",async()=>{
+  await env.withSecurityRulesDisabled(async(ctx)=>{
+    const db=ctx.firestore();
+    await setDoc(doc(db,"cctv_pairs/ownerA_viewerB"),{
+      ownerUid:"ownerA",viewerUid:"viewerB",pairingId:"pairing-token-active",
+      status:"active",pairedAt:new Date(),
+    });
+    await setDoc(doc(db,"cctv_requests/requestOwnedByViewerB"),{
+      ownerUid:"ownerA",viewerUid:"viewerB",status:"pending",sessionId:null,
+      createdAt:new Date(),expiresAt:new Date(Date.now()+60000),
+    });
+    await setDoc(doc(db,"cctv_requests/requestOwnedByViewerC"),{
+      ownerUid:"ownerA",viewerUid:"viewerC",status:"pending",sessionId:null,
+      createdAt:new Date(),expiresAt:new Date(Date.now()+60000),
+    });
+  });
+  const viewer=env.authenticatedContext("viewerB").firestore();
+  await assertSucceeds(updateDoc(doc(viewer,"cctv_requests/requestOwnedByViewerB"),{
+    status:"cancelled",
+  }));
+  const cancelled=await getDoc(doc(viewer,"cctv_requests/requestOwnedByViewerB"));
+  assert.equal(cancelled.data().status,"cancelled");
+  await assertFails(updateDoc(doc(viewer,"cctv_requests/requestOwnedByViewerC"),{
+    status:"cancelled",
+  }));
+});
+
+test("viewer cannot alter request identity or attach a session while cancelling",async()=>{
+  await env.withSecurityRulesDisabled(async(ctx)=>{
+    const db=ctx.firestore();
+    await setDoc(doc(db,"cctv_requests/requestA"),{
+      ownerUid:"ownerA",viewerUid:"viewerB",status:"pending",sessionId:null,
+      createdAt:new Date(),expiresAt:new Date(Date.now()+60000),
+    });
+  });
+  const viewer=env.authenticatedContext("viewerB").firestore();
+  await assertFails(updateDoc(doc(viewer,"cctv_requests/requestA"),{
+    status:"cancelled",sessionId:"forged-session",
+  }));
+  await assertFails(updateDoc(doc(viewer,"cctv_requests/requestA"),{
+    status:"cancelled",viewerUid:"viewerC",
+  }));
+});
+
 test("active CCTV session accepts a revisioned ICE restart offer and matching answer",async()=>{
   await env.withSecurityRulesDisabled(async (ctx)=>{
     await setDoc(doc(ctx.firestore(),"cctv_pairs/ownerA_viewerB"),{
