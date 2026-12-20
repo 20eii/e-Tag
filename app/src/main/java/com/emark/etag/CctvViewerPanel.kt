@@ -478,7 +478,15 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                             retryArmed = true
                             startRequest(camera.ownerUid)
                         }
-                    ) { Text("LIHAT LIVE") }
+                    ) {
+                        Text(
+                            when {
+                                selectedOwnerUid == camera.ownerUid && remoteTrack != null -> "TERHUBUNG"
+                                selectedOwnerUid == camera.ownerUid && (busy || requestId != null || call != null) -> "MENGHUBUNGKAN…"
+                                else -> "LIHAT LIVE"
+                            }
+                        )
+                    }
                 }
             }
             if (remoteTrack != null && call != null) {
