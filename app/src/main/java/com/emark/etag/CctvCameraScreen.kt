@@ -231,19 +231,41 @@ fun CctvCameraScreen() {
         val prefs = context.getSharedPreferences(CctvCameraService.STATE_PREFS, android.content.Context.MODE_PRIVATE)
         monitoring = prefs.getBoolean(CctvCameraService.KEY_RUNNING, false)
         monitoringStatus = prefs.getString(CctvCameraService.KEY_STATUS, monitoringStatus) ?: monitoringStatus
+        val remotePrefs = context.getSharedPreferences(
+            com.emark.etag.cctv.CctvLiveStandbyService.STATE_PREFS,
+            android.content.Context.MODE_PRIVATE
+        )
+        val runningServices = (context.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+            as android.app.ActivityManager).getRunningServices(Int.MAX_VALUE)
+        remoteStandby = runningServices.any {
+            it.service.className == com.emark.etag.cctv.CctvLiveStandbyService::class.java.name
+        } && remotePrefs.getBoolean(com.emark.etag.cctv.CctvLiveStandbyService.KEY_RUNNING, false)
     }
 
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: android.content.Context?, intent: Intent?) {
-                if (intent?.action == CctvCameraService.ACTION_STATE) {
-                    monitoring = intent.getBooleanExtra(CctvCameraService.KEY_RUNNING, false)
-                    monitoringStatus = intent.getStringExtra(CctvCameraService.KEY_STATUS) ?: monitoringStatus
-                    if (!monitoring) refreshSavedVideos()
+                when (intent?.action) {
+                    CctvCameraService.ACTION_STATE -> {
+                        monitoring = intent.getBooleanExtra(CctvCameraService.KEY_RUNNING, false)
+                        monitoringStatus = intent.getStringExtra(CctvCameraService.KEY_STATUS) ?: monitoringStatus
+                        if (!monitoring) refreshSavedVideos()
+                    }
+                    com.emark.etag.cctv.CctvLiveStandbyService.ACTION_STATE -> {
+                        remoteStandby = intent.getBooleanExtra(
+                            com.emark.etag.cctv.CctvLiveStandbyService.KEY_RUNNING, false
+                        )
+                        cameraError = if (remoteStandby) null else intent.getStringExtra(
+                            com.emark.etag.cctv.CctvLiveStandbyService.KEY_STATUS
+                        )
+                    }
                 }
             }
         }
-        val filter = IntentFilter(CctvCameraService.ACTION_STATE)
+        val filter = IntentFilter().apply {
+            addAction(CctvCameraService.ACTION_STATE)
+            addAction(com.emark.etag.cctv.CctvLiveStandbyService.ACTION_STATE)
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(receiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -322,7 +344,21 @@ fun CctvCameraScreen() {
         else cameraError = "Izin notifikasi diperlukan agar status CCTV remote terlihat."
     }
 
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+    val remoteCameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            cameraError = null
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) remoteNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else startRemoteStandby()
+        } else {
+            cameraError = "Izin kamera ditolak. Aktifkan izin Kamera untuk menggunakan CCTV remote."
+        }
+    }
+
+    val cameraPermissionLauncher
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
@@ -553,7 +589,7 @@ fun CctvCameraScreen() {
                             context, Manifest.permission.CAMERA
                         ) == PackageManager.PERMISSION_GRANTED
                         if (!cameraGranted) {
-                            cameraError = "Izinkan akses kamera terlebih dahulu."
+                            remoteCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                         } else if (Build.VERSION.SDK_INT >= 33 &&
                             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                             remoteNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -640,7 +676,7 @@ fun CctvCameraScreen() {
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !monitoring && !isRecording,
+            enabled = !monitoring && !isRecording && !remoteStandby,
             colors = ButtonDefaults.buttonColors(containerColor = CctvCyan, contentColor = Color(0xFF080D18))
         ) {
             Text("MULAI PEMANTAUAN LATAR BELAKANG")

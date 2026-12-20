@@ -45,8 +45,11 @@ class CctvLiveStandbyService : LifecycleService() {
             } else 0
             ServiceCompat.startForeground(this, NOTIFICATION_ID,
                 notification("Mengaktifkan CCTV remote…"), type)
+            publishState(true, "Mengaktifkan CCTV remote…")
         } catch (error: Exception) {
-            updateNotification("CCTV remote tidak dapat diaktifkan: ${error.localizedMessage ?: "izin kamera ditolak"}")
+            val message = "CCTV remote tidak dapat diaktifkan: ${error.localizedMessage ?: "izin kamera ditolak"}"
+            publishState(false, message)
+            getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(message))
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -117,7 +120,9 @@ class CctvLiveStandbyService : LifecycleService() {
                 }
                 updateNotification("CCTV remote aktif • menunggu permintaan viewer")
             } catch (error: Exception) {
-                updateNotification("CCTV remote gagal aktif: ${error.localizedMessage ?: "kesalahan"}")
+                val message = "CCTV remote gagal aktif: ${error.localizedMessage ?: "kesalahan"}"
+                publishState(false, message)
+                getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(message))
                 stopSelf(startId)
             }
         }
@@ -131,6 +136,7 @@ class CctvLiveStandbyService : LifecycleService() {
         activeCall?.close(closeRemoteSession = true)
         activeCall = null
         activeRequestId = null
+        publishState(false, "CCTV remote dihentikan.")
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -138,7 +144,21 @@ class CctvLiveStandbyService : LifecycleService() {
     private fun updateNotification(message: String) {
         // Ignore delayed coroutine/WebRTC callbacks after standby has been stopped.
         if (stopped) return
+        publishState(true, message)
         getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(message))
+    }
+
+    private fun publishState(running: Boolean, message: String) {
+        getSharedPreferences(STATE_PREFS, MODE_PRIVATE).edit()
+            .putBoolean(KEY_RUNNING, running)
+            .putString(KEY_STATUS, message)
+            .apply()
+        sendBroadcast(
+            Intent(ACTION_STATE)
+                .setPackage(packageName)
+                .putExtra(KEY_RUNNING, running)
+                .putExtra(KEY_STATUS, message)
+        )
     }
 
     private fun notification(message: String): Notification {
@@ -178,6 +198,7 @@ class CctvLiveStandbyService : LifecycleService() {
         requestListener = null
         activeCall?.close(closeRemoteSession = true)
         activeCall = null
+        publishState(false, "Layanan CCTV remote terhenti.")
         super.onDestroy()
     }
 
@@ -185,5 +206,9 @@ class CctvLiveStandbyService : LifecycleService() {
         const val CHANNEL_ID = "etag_cctv_remote"
         const val NOTIFICATION_ID = 4210
         const val ACTION_STOP = "com.emark.etag.action.STOP_CCTV_REMOTE"
+        const val ACTION_STATE = "com.emark.etag.action.CCTV_REMOTE_STATE"
+        const val STATE_PREFS = "etag_cctv_remote_state"
+        const val KEY_RUNNING = "running"
+        const val KEY_STATUS = "status"
     }
 }
