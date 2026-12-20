@@ -164,7 +164,7 @@ class CctvCallController(
         context = appContext,
         captureLocalVideo = capture,
         onLocalIceCandidate = { candidate -> publishCandidate(candidate, capture) },
-        onRemoteVideoTrack = onRemoteVideoTrack,
+        onRemoteVideoTrack = { track -> if (!closed) onRemoteVideoTrack(track) },
         onConnectionState = { state ->
             if (!closed) {
             lastIceState = state
