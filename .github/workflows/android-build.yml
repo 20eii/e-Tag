@@ -30,14 +30,28 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
       - name: Build Firebase Functions
         run: |
           npm install --prefix functions
           npm run build --prefix functions
       - name: Install Firestore rules test dependencies
         run: npm install --no-save firebase-tools @firebase/rules-unit-testing firebase
+      - name: Set up JDK 25 for Firestore Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
       - name: Run Firestore Emulator security tests
         run: npx firebase emulators:exec --project etag-cctv-rules-test --only firestore "node --test tests/firestore.rules.test.cjs"
+      - name: Restore JDK 17 for Android Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
       - name: Run JVM unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Assemble debug APK
