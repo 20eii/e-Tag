@@ -27,7 +27,9 @@ class CctvCallController(
     private val onRemoteVideoTrack: (VideoTrack) -> Unit,
     private val onError: (String) -> Unit,
     private val onSessionEnded: () -> Unit = {},
-    private val onPairRevoked: () -> Unit = {}
+    private val onPairRevoked: () -> Unit = {},
+    /** Runs before PeerConnection/EGL disposal so a viewer can release its renderer safely. */
+    private val beforePeerClose: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     @Volatile private var peer: CctvWebRtcPeer? = null
@@ -245,6 +247,8 @@ class CctvCallController(
             sessionListener = null
             candidateListener = null
             pairListener = null
+            // SurfaceViewRenderer must release its EGL surface before the peer releases EGL.
+            runCatching { beforePeerClose() }
             peer?.close()
             peer = null
             sessionId = null
