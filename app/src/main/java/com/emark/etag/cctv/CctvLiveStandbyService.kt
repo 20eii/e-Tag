@@ -24,6 +24,7 @@ class CctvLiveStandbyService : LifecycleService() {
     private val signaling by lazy { CctvSignalingRepository() }
     private var requestListener: ListenerRegistration? = null
     private var activeRequestId: String? = null
+    private val pendingRequests = linkedMapOf<String, CctvSignalingRepository.ViewerRequest>()
     @Volatile private var activeCall: CctvCallController? = null
     @Volatile private var stopped = false
 
@@ -64,59 +65,14 @@ class CctvLiveStandbyService : LifecycleService() {
                 PairingRepository().ensureSignedIn()
                 if (stopped) return@launch
                 requestListener = signaling.observeRequestsForCamera { requests ->
-                    if (stopped || activeCall != null) return@observeRequestsForCamera
-                    val request = requests.firstOrNull() ?: return@observeRequestsForCamera
-                    if (request.id == activeRequestId) return@observeRequestsForCamera
-                    activeRequestId = request.id
-                    updateNotification("Permintaan viewer diterima • menyiapkan video…")
-                    lateinit var call: CctvCallController
-                    call = CctvCallController(
-                        context = this@CctvLiveStandbyService,
-                        repository = signaling,
-                        scope = lifecycleScope,
-                        onStatus = { message ->
-                            if (!stopped && activeCall === call) updateNotification(message)
-                        },
-                        onRemoteVideoTrack = { },
-                        onError = { message ->
-                            if (activeCall === call) {
-                                if (!stopped) updateNotification("Koneksi CCTV gagal: $message")
-                                activeCall = null
-                                if (activeRequestId == request.id) activeRequestId = null
-                            }
-                        },
-                        onSessionEnded = {
-                            if (activeCall === call) {
-                                activeCall = null
-                                if (activeRequestId == request.id) activeRequestId = null
-                                if (!stopped) updateNotification("CCTV remote aktif • menunggu permintaan viewer")
-                            }
-                        }
-                    )
-                    activeCall = call
-                    call.startAsCamera(request.viewerUid) { sessionId ->
-                        lifecycleScope.launch {
-                            // The service may stop while WebRTC is creating its offer.
-                            if (stopped || activeCall !== call) {
-                                call.close(closeRemoteSession = true)
-                                return@launch
-                            }
-                            runCatching {
-                                signaling.attachSessionToRequest(request.id, sessionId)
-                            }.onSuccess {
-                                if (stopped || activeCall !== call) {
-                                    call.close(closeRemoteSession = true)
-                                    return@onSuccess
-                                }
-                                updateNotification("CCTV remote siap • menunggu viewer")
-                            }.onFailure { error ->
-                                if (!stopped) updateNotification("Permintaan CCTV gagal: ${error.localizedMessage ?: "kesalahan"}")
-                                call.close(closeRemoteSession = true)
-                                if (activeCall === call) activeCall = null
-                                if (activeRequestId == request.id) activeRequestId = null
-                            }
-                        }
+                    if (stopped) return@observeRequestsForCamera
+                    // Keep the full pending snapshot. Requests that arrived while another
+                    // viewer was connected must be picked up when that session ends.
+                    pendingRequests.clear()
+                    requests.forEach { request ->
+                        if (request.id != activeRequestId) pendingRequests[request.id] = request
                     }
+                    processNextRequest()
                 }
                 updateNotification("CCTV remote aktif • menunggu permintaan viewer")
             } catch (error: Exception) {
@@ -124,6 +80,65 @@ class CctvLiveStandbyService : LifecycleService() {
                 publishState(false, message)
                 getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(message))
                 stopSelf(startId)
+            }
+        }
+    }
+
+    private fun processNextRequest() {
+        if (stopped || activeCall != null || activeRequestId != null) return
+        val request = pendingRequests.values.firstOrNull() ?: return
+        pendingRequests.remove(request.id)
+        activeRequestId = request.id
+        updateNotification("Permintaan viewer diterima • menyiapkan video…")
+
+        lateinit var call: CctvCallController
+        call = CctvCallController(
+            context = this,
+            repository = signaling,
+            scope = lifecycleScope,
+            onStatus = { message ->
+                if (!stopped && activeCall === call) updateNotification(message)
+            },
+            onRemoteVideoTrack = { },
+            onError = { message ->
+                if (activeCall === call) {
+                    if (!stopped) updateNotification("Koneksi CCTV gagal: $message")
+                    activeCall = null
+                    if (activeRequestId == request.id) activeRequestId = null
+                    processNextRequest()
+                }
+            },
+            onSessionEnded = {
+                if (activeCall === call) {
+                    activeCall = null
+                    if (activeRequestId == request.id) activeRequestId = null
+                    if (!stopped) updateNotification("CCTV remote aktif • menunggu permintaan viewer")
+                    processNextRequest()
+                }
+            }
+        )
+        activeCall = call
+        call.startAsCamera(request.viewerUid) { sessionId ->
+            lifecycleScope.launch {
+                if (stopped || activeCall !== call) {
+                    call.close(closeRemoteSession = true)
+                    return@launch
+                }
+                runCatching { signaling.attachSessionToRequest(request.id, sessionId) }
+                    .onSuccess {
+                        if (stopped || activeCall !== call) {
+                            call.close(closeRemoteSession = true)
+                            return@onSuccess
+                        }
+                        updateNotification("CCTV remote siap • menunggu viewer")
+                    }
+                    .onFailure { error ->
+                        if (!stopped) updateNotification("Permintaan CCTV gagal: ${error.localizedMessage ?: "kesalahan"}")
+                        call.close(closeRemoteSession = true)
+                        if (activeCall === call) activeCall = null
+                        if (activeRequestId == request.id) activeRequestId = null
+                        processNextRequest()
+                    }
             }
         }
     }
@@ -136,6 +151,7 @@ class CctvLiveStandbyService : LifecycleService() {
         activeCall?.close(closeRemoteSession = true)
         activeCall = null
         activeRequestId = null
+        pendingRequests.clear()
         publishState(false, "CCTV remote dihentikan.")
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -198,6 +214,8 @@ class CctvLiveStandbyService : LifecycleService() {
         requestListener = null
         activeCall?.close(closeRemoteSession = true)
         activeCall = null
+        pendingRequests.clear()
+        activeRequestId = null
         publishState(false, "Layanan CCTV remote terhenti.")
         super.onDestroy()
     }
