@@ -288,6 +288,11 @@ class CctvCallController(
         onRemoteVideoTrack = { track ->
             scope.launch { if (!closed) onRemoteVideoTrack(track) }
         },
+        onDiagnostics = { event ->
+            scope.launch {
+                if (!closed) onStatus("Diagnostik: $event")
+            }
+        },
         onConnectionState = { state ->
             scope.launch {
             if (!closed) {
