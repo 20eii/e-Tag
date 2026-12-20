@@ -50,6 +50,8 @@ class CctvCallController(
     private val pendingLocalCandidates = mutableListOf<Pair<WebRtcIceCandidate, Boolean>>()
     private val remoteIceUfragByRevision = mutableMapOf<Int, String>()
     @Volatile private var closed = false
+    @Volatile private var remoteSessionIdForClose: String? = null
+    private val remoteSessionCloseStarted = AtomicBoolean(false)
     @Volatile private var disconnectJob: Job? = null
     @Volatile private var lastIceState: PeerConnection.IceConnectionState? = null
 
@@ -222,31 +224,39 @@ class CctvCallController(
 
     fun rendererEglContext(): EglBase.Context? = peer?.rendererEglContext()
 
+    @Synchronized
     fun close(closeRemoteSession: Boolean = false) {
-        if (closed) return
-        closed = true
-        synchronized(candidateLock) {
-            pendingCandidates.clear()
-            localIceRevisionByUfrag.clear()
-            pendingLocalCandidates.clear()
-            remoteIceUfragByRevision.clear()
+        if (!closed) {
+            closed = true
+            remoteSessionIdForClose = sessionId
+            synchronized(candidateLock) {
+                pendingCandidates.clear()
+                localIceRevisionByUfrag.clear()
+                pendingLocalCandidates.clear()
+                remoteIceUfragByRevision.clear()
+            }
+            disconnectJob?.cancel()
+            disconnectJob = null
+            restartTimeoutJob?.cancel()
+            restartTimeoutJob = null
+            sessionListener?.remove()
+            candidateListener?.remove()
+            pairListener?.remove()
+            sessionListener = null
+            candidateListener = null
+            pairListener = null
+            peer?.close()
+            peer = null
+            sessionId = null
         }
-        disconnectJob?.cancel()
-        disconnectJob = null
-        restartTimeoutJob?.cancel()
-        restartTimeoutJob = null
-        sessionListener?.remove()
-        candidateListener?.remove()
-        pairListener?.remove()
-        sessionListener = null
-        candidateListener = null
-        pairListener = null
-        peer?.close()
-        peer = null
-        if (closeRemoteSession) {
-            sessionId?.let { id -> runCatching { repository.closeSessionAsync(id) } }
+
+        // A later lifecycle owner may escalate close(false) to close(true).
+        // Keep remote-session cleanup idempotent and independent of peer disposal.
+        if (closeRemoteSession && remoteSessionCloseStarted.compareAndSet(false, true)) {
+            remoteSessionIdForClose?.let { id ->
+                runCatching { repository.closeSessionAsync(id) }
+            }
         }
-        sessionId = null
     }
 
     private suspend fun createPeer(capture: Boolean, ownerUid: String, viewerUid: String) = CctvWebRtcPeer(
