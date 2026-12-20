@@ -195,7 +195,7 @@ class CctvCallController(
                         peer?.setRemoteDescription(isOffer = true, sdp = offer) {
                             lastRemoteDescriptionRevision = revision
                             applyingRemoteDescriptionRevision = -1
-                            flushPendingCandidates()
+                            flushPendingCandidates(revision)
                             if (closed) return@setRemoteDescription
                             peer?.createAnswer { answer ->
                                 if (closed) return@createAnswer
