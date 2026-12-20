@@ -40,6 +40,7 @@ class CctvCallController(
     @Volatile private var currentRevision = 0
     @Volatile private var lastRemoteDescriptionRevision = -1
     @Volatile private var restartInFlight = false
+    @Volatile private var restartAttempts = 0
     @Volatile private var restartTimeoutJob: Job? = null
     private val candidateLock = Any()
     private val pendingCandidates = mutableListOf<CctvSignalingRepository.IceCandidate>()
@@ -241,6 +242,7 @@ class CctvCallController(
                         restartTimeoutJob?.cancel()
                         restartTimeoutJob = null
                         restartInFlight = false
+                        restartAttempts = 0
                     }
                     PeerConnection.IceConnectionState.FAILED -> {
                         disconnectJob?.cancel()
@@ -261,9 +263,16 @@ class CctvCallController(
     /** Camera owner is the sole offerer for recovery, preventing offer glare. */
     private fun beginIceRestart() {
         if (closed || !cameraRole || restartInFlight) return
+        // Do not publish a second offer while the first offer is still awaiting its answer.
+        if (lastRemoteDescriptionRevision < currentRevision) return
+        if (restartAttempts >= 2) {
+            fail(IllegalStateException("ICE restart sudah dicoba dua kali tanpa memulihkan koneksi."))
+            return
+        }
         val id = sessionId ?: return
         val activePeer = peer ?: return
         restartInFlight = true
+        restartAttempts += 1
         val revision = currentRevision + 1
         currentRevision = revision
         synchronized(candidateLock) {
