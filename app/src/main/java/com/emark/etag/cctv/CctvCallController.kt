@@ -299,7 +299,11 @@ class CctvCallController(
 
     private fun publishCandidate(candidate: WebRtcIceCandidate, fromCamera: Boolean) {
         if (closed) return
+        // Snapshot the session and ICE generation on the WebRTC callback thread.
+        // Reading currentRevision later inside the coroutine can mislabel a queued
+        // candidate if an ICE restart advances the revision before the coroutine runs.
         val id = sessionId ?: return
+        val candidateRevision = currentRevision
         scope.launch {
             if (closed) return@launch
             runCatching {
@@ -311,10 +315,10 @@ class CctvCallController(
                         candidate.sdp,
                         candidate.sdpMid,
                         candidate.sdpMLineIndex,
-                        currentRevision
+                        candidateRevision
                     )
                 )
-            }.onFailure { fail(it) }
+            }.onFailure { if (!closed) fail(it) }
         }
     }
 
