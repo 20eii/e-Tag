@@ -67,6 +67,8 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
 
     val latestCall by rememberUpdatedState(call)
     val latestRequestListener by rememberUpdatedState(requestListener)
+    val latestRequestId by rememberUpdatedState(requestId)
+    val latestSignaling by rememberUpdatedState(signaling)
     fun clearCurrentAttempt(closeRemote: Boolean) {
         requestListener?.remove()
         requestListener = null
@@ -291,6 +293,18 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
             retryJob?.cancel()
             requestTimeoutJob?.cancel()
             latestRequestListener?.remove()
+            // Compose's coroutine scope is cancelled on disposal. Use Firestore Tasks
+            // directly so a pending request is still cancelled after navigation.
+            latestRequestId?.let { id ->
+                runCatching {
+                    latestSignaling.cancelViewerRequestAsync(id)
+                        .addOnSuccessListener { result ->
+                            if (result.status == "accepted" && !result.sessionId.isNullOrBlank()) {
+                                runCatching { latestSignaling.closeSessionAsync(result.sessionId) }
+                            }
+                        }
+                }
+            }
             latestCall?.close(closeRemoteSession = true)
         }
     }
