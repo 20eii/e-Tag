@@ -78,7 +78,7 @@ class CctvCallController(
                         onSessionEnded()
                     }
                 }
-                val createdPeer = createPeer(capture = true, ownerUid = ownerUid, viewerUid = viewerUid)
+                val createdPeer = createPeer(capture = true)
                 if (closed) {
                     createdPeer.close()
                     return@launch
@@ -162,7 +162,7 @@ class CctvCallController(
                         onSessionEnded()
                     }
                 }
-                val createdPeer = createPeer(capture = false, ownerUid = session.ownerUid, viewerUid = session.viewerUid)
+                val createdPeer = createPeer(capture = false)
                 if (closed) {
                     createdPeer.close()
                     return@launch
@@ -263,12 +263,10 @@ class CctvCallController(
         }
     }
 
-    private suspend fun createPeer(capture: Boolean, ownerUid: String, viewerUid: String) = CctvWebRtcPeer(
+    private fun createPeer(capture: Boolean) = CctvWebRtcPeer(
         context = appContext,
         captureLocalVideo = capture,
-        iceServers = withTimeout(25_000) {
-            CctvIceServerProvider().fetch(ownerUid, viewerUid)
-        },
+        iceServers = CctvIceServerProvider().create(),
         onLocalIceCandidate = { candidate -> publishCandidate(candidate, capture) },
         onRemoteVideoTrack = { track ->
             scope.launch { if (!closed) onRemoteVideoTrack(track) }
