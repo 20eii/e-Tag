@@ -358,7 +358,7 @@ fun CctvCameraScreen() {
         }
     }
 
-    val cameraPermissionLauncher
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
