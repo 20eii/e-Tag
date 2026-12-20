@@ -14,6 +14,8 @@ import com.emark.etag.MainActivity
 import com.emark.etag.R
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -23,6 +25,7 @@ import kotlinx.coroutines.launch
 class CctvLiveStandbyService : LifecycleService() {
     private val signaling by lazy { CctvSignalingRepository() }
     private var requestListener: ListenerRegistration? = null
+    private var presenceJob: Job? = null
     // Prevent repeated start intents from registering duplicate Firestore listeners
     // while ensureSignedIn() is still suspended.
     private var standbyStarting = false
@@ -72,6 +75,14 @@ class CctvLiveStandbyService : LifecycleService() {
             try {
                 PairingRepository().ensureSignedIn()
                 if (stopped) return@launch
+                runCatching { signaling.publishCameraPresence(true) }
+                presenceJob?.cancel()
+                presenceJob = lifecycleScope.launch {
+                    while (!stopped) {
+                        delay(20_000)
+                        if (!stopped) runCatching { signaling.publishCameraPresence(true) }
+                    }
+                }
                 requestListener = signaling.observeRequestsForCamera { requests ->
                     if (stopped) return@observeRequestsForCamera
                     // Keep the full pending snapshot. Requests that arrived while another
@@ -186,6 +197,9 @@ class CctvLiveStandbyService : LifecycleService() {
         if (stopped) return
         stopped = true
         standbyStarting = false
+        presenceJob?.cancel()
+        presenceJob = null
+        signaling.publishCameraPresenceAsync(false)
         requestListener?.remove()
         requestListener = null
         activeCall?.close(closeRemoteSession = true)
@@ -250,6 +264,9 @@ class CctvLiveStandbyService : LifecycleService() {
     override fun onDestroy() {
         stopped = true
         standbyStarting = false
+        presenceJob?.cancel()
+        presenceJob = null
+        signaling.publishCameraPresenceAsync(false)
         requestListener?.remove()
         requestListener = null
         activeCall?.close(closeRemoteSession = true)
