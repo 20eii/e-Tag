@@ -97,6 +97,9 @@ class CctvLiveStandbyService : LifecycleService() {
                 updateNotification("CCTV remote aktif • menunggu permintaan viewer")
             } catch (error: Exception) {
                 standbyStarting = false
+                presenceJob?.cancel()
+                presenceJob = null
+                signaling.publishCameraPresenceAsync(false)
                 if (!stopped) {
                     val message = "CCTV remote gagal aktif: ${error.localizedMessage ?: "kesalahan"}"
                     publishState(false, message)
