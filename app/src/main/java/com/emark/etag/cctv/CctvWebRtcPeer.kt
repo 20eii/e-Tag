@@ -14,6 +14,7 @@ import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoTrack
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One-to-one, video-only WebRTC endpoint.
@@ -31,70 +32,79 @@ class CctvWebRtcPeer(
 ) {
     private val appContext = context.applicationContext
     private val egl = EglBase.create()
-    private val factory: PeerConnectionFactory
-    private val peer: PeerConnection
+    private val closed = AtomicBoolean(false)
+    private var factory: PeerConnectionFactory? = null
+    private var peer: PeerConnection? = null
     private var capturer: CameraVideoCapturer? = null
     private var textureHelper: SurfaceTextureHelper? = null
     private var videoSource: org.webrtc.VideoSource? = null
     private var localVideoTrack: VideoTrack? = null
 
     init {
-        PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(appContext).createInitializationOptions()
-        )
-        factory = PeerConnectionFactory.builder()
-            .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
-            .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
-            .createPeerConnectionFactory()
+        try {
+            PeerConnectionFactory.initialize(
+                PeerConnectionFactory.InitializationOptions.builder(appContext).createInitializationOptions()
+            )
+            val createdFactory = PeerConnectionFactory.builder()
+                .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
+                .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
+                .createPeerConnectionFactory()
+            factory = createdFactory
 
-        val configuration = PeerConnection.RTCConfiguration(
-            listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
-        ).apply {
-            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
-        }
-        peer = factory.createPeerConnection(configuration, object : PeerConnection.Observer {
-            override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
-            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
-                onConnectionState(state)
+            val configuration = PeerConnection.RTCConfiguration(
+                listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
+            ).apply {
+                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             }
-            override fun onStandardizedIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
-            override fun onConnectionChange(state: PeerConnection.PeerConnectionState) = Unit
-            override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = Unit
-            override fun onIceCandidate(candidate: WebRtcIceCandidate) = onLocalIceCandidate(candidate)
-            override fun onIceCandidatesRemoved(candidates: Array<WebRtcIceCandidate>) = Unit
-            override fun onAddStream(stream: org.webrtc.MediaStream) {
-                stream.videoTracks.firstOrNull()?.let(onRemoteVideoTrack)
-            }
-            override fun onRemoveStream(stream: org.webrtc.MediaStream) = Unit
-            override fun onDataChannel(channel: org.webrtc.DataChannel) = Unit
-            override fun onRenegotiationNeeded() = Unit
-            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, mediaStreams: Array<out org.webrtc.MediaStream>) {
-                (receiver.track() as? VideoTrack)?.let(onRemoteVideoTrack)
-            }
-            override fun onTrack(transceiver: org.webrtc.RtpTransceiver) {
-                (transceiver.receiver.track() as? VideoTrack)?.let(onRemoteVideoTrack)
-            }
-        }) ?: error("WebRTC PeerConnection gagal dibuat.")
+            peer = createdFactory.createPeerConnection(configuration, object : PeerConnection.Observer {
+                override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                    if (!closed.get()) onConnectionState(state)
+                }
+                override fun onStandardizedIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
+                override fun onConnectionChange(state: PeerConnection.PeerConnectionState) = Unit
+                override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = Unit
+                override fun onIceCandidate(candidate: WebRtcIceCandidate) {
+                    if (!closed.get()) onLocalIceCandidate(candidate)
+                }
+                override fun onIceCandidatesRemoved(candidates: Array<WebRtcIceCandidate>) = Unit
+                override fun onAddStream(stream: org.webrtc.MediaStream) {
+                    if (!closed.get()) stream.videoTracks.firstOrNull()?.let(onRemoteVideoTrack)
+                }
+                override fun onRemoveStream(stream: org.webrtc.MediaStream) = Unit
+                override fun onDataChannel(channel: org.webrtc.DataChannel) = Unit
+                override fun onRenegotiationNeeded() = Unit
+                override fun onAddTrack(receiver: org.webrtc.RtpReceiver, mediaStreams: Array<out org.webrtc.MediaStream>) {
+                    if (!closed.get()) (receiver.track() as? VideoTrack)?.let(onRemoteVideoTrack)
+                }
+                override fun onTrack(transceiver: org.webrtc.RtpTransceiver) {
+                    if (!closed.get()) (transceiver.receiver.track() as? VideoTrack)?.let(onRemoteVideoTrack)
+                }
+            }) ?: error("WebRTC PeerConnection gagal dibuat.")
 
-        if (captureLocalVideo) {
-            val helper = SurfaceTextureHelper.create("eTagCctvCapture", egl.eglBaseContext)
-                ?: error("SurfaceTextureHelper gagal dibuat.")
-            textureHelper = helper
-            val source = factory.createVideoSource(false)
-            videoSource = source
-            val camera = findBackCamera(appContext)
-                ?: error("Kamera belakang tidak tersedia untuk WebRTC.")
-            capturer = camera
-            camera.initialize(helper, appContext, source.capturerObserver)
-            camera.startCapture(1280, 720, 24)
-            val track = factory.createVideoTrack("etag-cctv-video", source)
-            localVideoTrack = track
-            track.setEnabled(true)
-            check(peer.addTrack(track, listOf("etag-cctv-stream")) != null) {
-                "Track video CCTV gagal ditambahkan."
+            if (captureLocalVideo) {
+                val helper = SurfaceTextureHelper.create("eTagCctvCapture", egl.eglBaseContext)
+                    ?: error("SurfaceTextureHelper gagal dibuat.")
+                textureHelper = helper
+                val source = createdFactory.createVideoSource(false)
+                videoSource = source
+                val camera = findBackCamera(appContext)
+                    ?: error("Kamera belakang tidak tersedia untuk WebRTC.")
+                capturer = camera
+                camera.initialize(helper, appContext, source.capturerObserver)
+                camera.startCapture(1280, 720, 24)
+                val track = createdFactory.createVideoTrack("etag-cctv-video", source)
+                localVideoTrack = track
+                track.setEnabled(true)
+                check(peer?.addTrack(track, listOf("etag-cctv-stream")) != null) {
+                    "Track video CCTV gagal ditambahkan."
+                }
             }
+        } catch (error: Throwable) {
+            close()
+            throw error
         }
     }
 
@@ -103,51 +113,77 @@ class CctvWebRtcPeer(
     fun createAnswer(onReady: (String) -> Unit) = createDescription(false, onReady)
 
     fun setRemoteDescription(isOffer: Boolean, sdp: String, onReady: () -> Unit = {}) {
+        if (closed.get()) return
+        val connection = peer ?: run {
+            onError("PeerConnection CCTV sudah dilepas.")
+            return
+        }
         val type = if (isOffer) SessionDescription.Type.OFFER else SessionDescription.Type.ANSWER
-        peer.setRemoteDescription(object : SdpObserver {
+        connection.setRemoteDescription(object : SdpObserver {
             override fun onCreateSuccess(description: SessionDescription?) = Unit
-            override fun onSetSuccess() = onReady()
-            override fun onCreateFailure(error: String) = onError(error)
-            override fun onSetFailure(error: String) = onError(error)
+            override fun onSetSuccess() { if (!closed.get()) onReady() }
+            override fun onCreateFailure(error: String) { if (!closed.get()) onError(error) }
+            override fun onSetFailure(error: String) { if (!closed.get()) onError(error) }
         }, SessionDescription(type, sdp))
     }
 
-    fun rendererEglContext(): EglBase.Context = egl.eglBaseContext
+    fun rendererEglContext(): EglBase.Context {
+        check(!closed.get()) { "Koneksi CCTV sudah ditutup." }
+        return egl.eglBaseContext
+    }
 
-    fun addRemoteIceCandidate(candidate: WebRtcIceCandidate): Boolean = peer.addIceCandidate(candidate)
+    fun addRemoteIceCandidate(candidate: WebRtcIceCandidate): Boolean =
+        !closed.get() && (peer?.addIceCandidate(candidate) == true)
 
     fun close() {
+        if (!closed.compareAndSet(false, true)) return
         runCatching { capturer?.stopCapture() }
         runCatching { capturer?.dispose() }
+        capturer = null
         runCatching { localVideoTrack?.dispose() }
+        localVideoTrack = null
         runCatching { videoSource?.dispose() }
-        runCatching { peer.close() }
-        runCatching { peer.dispose() }
+        videoSource = null
+        val connection = peer
+        peer = null
+        runCatching { connection?.close() }
+        runCatching { connection?.dispose() }
         runCatching { textureHelper?.dispose() }
-        runCatching { factory.dispose() }
+        textureHelper = null
+        val peerFactory = factory
+        factory = null
+        runCatching { peerFactory?.dispose() }
         runCatching { egl.release() }
     }
 
     private fun createDescription(offer: Boolean, onReady: (String) -> Unit) {
+        if (closed.get()) return
+        val connection = peer ?: run {
+            onError("PeerConnection CCTV sudah dilepas.")
+            return
+        }
         val observer = object : SdpObserver {
             override fun onCreateSuccess(description: SessionDescription?) {
+                if (closed.get()) return
                 if (description == null) {
                     onError("WebRTC tidak menghasilkan SDP.")
                     return
                 }
-                peer.setLocalDescription(object : SdpObserver {
+                connection.setLocalDescription(object : SdpObserver {
                     override fun onCreateSuccess(value: SessionDescription?) = Unit
-                    override fun onSetSuccess() = onReady(description.description)
-                    override fun onCreateFailure(error: String) = onError(error)
-                    override fun onSetFailure(error: String) = onError(error)
+                    override fun onSetSuccess() {
+                        if (!closed.get()) onReady(description.description)
+                    }
+                    override fun onCreateFailure(error: String) { if (!closed.get()) onError(error) }
+                    override fun onSetFailure(error: String) { if (!closed.get()) onError(error) }
                 }, description)
             }
             override fun onSetSuccess() = Unit
-            override fun onCreateFailure(error: String) = onError(error)
-            override fun onSetFailure(error: String) = onError(error)
+            override fun onCreateFailure(error: String) { if (!closed.get()) onError(error) }
+            override fun onSetFailure(error: String) { if (!closed.get()) onError(error) }
         }
         val constraints = MediaConstraints()
-        if (offer) peer.createOffer(observer, constraints) else peer.createAnswer(observer, constraints)
+        if (offer) connection.createOffer(observer, constraints) else connection.createAnswer(observer, constraints)
     }
 
     private fun findBackCamera(context: Context): CameraVideoCapturer? {
