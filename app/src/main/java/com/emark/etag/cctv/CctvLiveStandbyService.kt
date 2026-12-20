@@ -23,6 +23,9 @@ import kotlinx.coroutines.launch
 class CctvLiveStandbyService : LifecycleService() {
     private val signaling by lazy { CctvSignalingRepository() }
     private var requestListener: ListenerRegistration? = null
+    // Prevent repeated start intents from registering duplicate Firestore listeners
+    // while ensureSignedIn() is still suspended.
+    private var standbyStarting = false
     private var activeRequestId: String? = null
     private val pendingRequests = linkedMapOf<String, CctvSignalingRepository.ViewerRequest>()
     @Volatile private var activeCall: CctvCallController? = null
@@ -39,6 +42,8 @@ class CctvLiveStandbyService : LifecycleService() {
             stopStandby()
             return START_NOT_STICKY
         }
+        // A stop action wins over any later start delivered to this same instance.
+        if (stopped) return START_NOT_STICKY
 
         try {
             val type = if (Build.VERSION.SDK_INT >= 29) {
@@ -55,7 +60,10 @@ class CctvLiveStandbyService : LifecycleService() {
             return START_NOT_STICKY
         }
 
-        if (requestListener == null) startStandby(startId)
+        if (requestListener == null && !standbyStarting) {
+            standbyStarting = true
+            startStandby(startId)
+        }
         return START_NOT_STICKY
     }
 
@@ -74,12 +82,16 @@ class CctvLiveStandbyService : LifecycleService() {
                     }
                     processNextRequest()
                 }
+                standbyStarting = false
                 updateNotification("CCTV remote aktif • menunggu permintaan viewer")
             } catch (error: Exception) {
-                val message = "CCTV remote gagal aktif: ${error.localizedMessage ?: "kesalahan"}"
-                publishState(false, message)
-                getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(message))
-                stopSelf(startId)
+                standbyStarting = false
+                if (!stopped) {
+                    val message = "CCTV remote gagal aktif: ${error.localizedMessage ?: "kesalahan"}"
+                    publishState(false, message)
+                    getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(message))
+                    stopSelf(startId)
+                }
             }
         }
     }
@@ -156,6 +168,7 @@ class CctvLiveStandbyService : LifecycleService() {
     private fun stopStandby() {
         if (stopped) return
         stopped = true
+        standbyStarting = false
         requestListener?.remove()
         requestListener = null
         activeCall?.close(closeRemoteSession = true)
@@ -223,6 +236,7 @@ class CctvLiveStandbyService : LifecycleService() {
 
     override fun onDestroy() {
         stopped = true
+        standbyStarting = false
         requestListener?.remove()
         requestListener = null
         activeCall?.close(closeRemoteSession = true)
