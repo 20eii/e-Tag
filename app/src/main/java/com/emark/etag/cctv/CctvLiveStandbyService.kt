@@ -75,12 +75,20 @@ class CctvLiveStandbyService : LifecycleService() {
             try {
                 PairingRepository().ensureSignedIn()
                 if (stopped) return@launch
-                runCatching { signaling.publishCameraPresence(true) }
+                // Do not report standby as ready unless the viewer-visible presence write succeeds.
+                signaling.publishCameraPresence(true)
                 presenceJob?.cancel()
                 presenceJob = lifecycleScope.launch {
                     while (!stopped) {
                         delay(20_000)
-                        if (!stopped) runCatching { signaling.publishCameraPresence(true) }
+                        if (!stopped) {
+                            runCatching { signaling.publishCameraPresence(true) }
+                                .onFailure { error ->
+                                    updateNotification(
+                                        "CCTV aktif, tetapi status kamera gagal disinkronkan: ${error.localizedMessage ?: "periksa internet"}"
+                                    )
+                                }
+                        }
                     }
                 }
                 requestListener = signaling.observeRequestsForCamera(
