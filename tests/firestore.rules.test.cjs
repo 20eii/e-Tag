@@ -34,3 +34,21 @@ test("owner can enumerate and scrub sessions after revocation",async()=>{
   assert.equal(result.size,1);
   await assertSucceeds(updateDoc(doc(owner,"cctv_sessions/sessionA"),{status:"closed",offerSdp:null,answerSdp:null,updatedAt:serverTimestamp()}));
 });
+
+test("only the owner can revoke an active pair and viewer can observe it",async()=>{
+  await env.withSecurityRulesDisabled(async (ctx)=>{
+    await setDoc(doc(ctx.firestore(),"cctv_pairs/ownerA_viewerB"),{
+      ownerUid:"ownerA",viewerUid:"viewerB",pairingId:"pairing-token-active",
+      status:"active",pairedAt:new Date(),
+    });
+  });
+  const owner=env.authenticatedContext("ownerA").firestore();
+  const viewer=env.authenticatedContext("viewerB").firestore();
+  await assertFails(updateDoc(doc(viewer,"cctv_pairs/ownerA_viewerB"),{
+    status:"revoked",revokedAt:serverTimestamp(),
+  }));
+  await assertSucceeds(updateDoc(doc(owner,"cctv_pairs/ownerA_viewerB"),{
+    status:"revoked",revokedAt:serverTimestamp(),
+  }));
+  await assertSucceeds(getDoc(doc(viewer,"cctv_pairs/ownerA_viewerB")));
+});

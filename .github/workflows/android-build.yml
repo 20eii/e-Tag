@@ -37,7 +37,7 @@ jobs:
       - name: Install Firestore rules test dependencies
         run: npm install --no-save firebase-tools @firebase/rules-unit-testing firebase
       - name: Run Firestore Emulator security tests
-        run: npx firebase emulators:exec --only firestore "node --test tests/firestore.rules.test.cjs"
+        run: npx firebase emulators:exec --project etag-cctv-rules-test --only firestore "node --test tests/firestore.rules.test.cjs"
       - name: Run JVM unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Assemble debug APK

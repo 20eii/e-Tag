@@ -284,6 +284,7 @@ class CctvCallController(
     }
 
     private fun fail(error: Throwable) {
+        if (closed) return
         onError(error.localizedMessage ?: error.javaClass.simpleName)
         close(closeRemoteSession = true)
     }
