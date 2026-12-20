@@ -133,6 +133,12 @@ class PairingRepository(
             .whereEqualTo("ownerUid", ownerUid)
             .whereEqualTo("viewerUid", viewerUid)
 
+        // Firestore Android transactions read document references, not Query objects.
+        // Fetch candidate document references first, then re-read every document in the
+        // transaction so cleanup decisions use transaction snapshots.
+        val requestRefs = requestsQuery.get().awaitResult().documents.map { it.reference }
+        val sessionRefs = sessionsQuery.get().awaitResult().documents.map { it.reference }
+
         firestore.runTransaction { transaction ->
             val pair = transaction.get(pairRef)
             check(pair.exists()
@@ -141,15 +147,15 @@ class PairingRepository(
                 && pair.getString("status") == PAIR_ACTIVE
             ) { "Perangkat tertaut tidak ditemukan atau sudah dicabut." }
 
-            val requests = transaction.get(requestsQuery)
-            val sessions = transaction.get(sessionsQuery)
-            val writeCount = 1 + requests.size() + sessions.size()
+            val requests = requestRefs.map { transaction.get(it) }
+            val sessions = sessionRefs.map { transaction.get(it) }
+            val writeCount = 1 + requests.size + sessions.size
             check(writeCount <= 450) {
                 "Terlalu banyak sesi historis untuk dicabut sekaligus. Hubungi dukungan."
             }
 
-            requests.documents.forEach { transaction.delete(it.reference) }
-            sessions.documents.forEach { session ->
+            requests.forEach { request -> transaction.delete(request.reference) }
+            sessions.forEach { session ->
                 if (session.getString("status") != "closed"
                     || session.getString("offerSdp") != null
                     || session.getString("answerSdp") != null) {
