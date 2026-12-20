@@ -98,7 +98,7 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                 val outcome = runCatching {
                                     signaling.cancelViewerRequest(id)
                                 }.getOrNull()
-                                when (outcome) {
+                                when (outcome?.status) {
                                     "accepted" -> {
                                         // Acceptance won the race. Keep the listener alive
                                         // so the accepted session can still be joined.
@@ -238,6 +238,17 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
         retryJob?.cancel()
         retryJob = null
         selectedOwnerUid = null
+        val stoppingRequestId = requestId
+        if (stoppingRequestId != null) {
+            scope.launch {
+                runCatching { signaling.cancelViewerRequest(stoppingRequestId) }
+                    .onSuccess { result ->
+                        if (result.status == "accepted" && !result.sessionId.isNullOrBlank()) {
+                            runCatching { signaling.closeSession(result.sessionId) }
+                        }
+                    }
+            }
+        }
         clearCurrentAttempt(closeRemote = true)
         status = "Koneksi CCTV ditutup."
     }
