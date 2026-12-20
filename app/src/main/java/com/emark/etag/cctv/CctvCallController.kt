@@ -438,8 +438,11 @@ class CctvCallController(
 
     private fun fail(error: Throwable) {
         if (closed) return
-        onError(error.localizedMessage ?: error.javaClass.simpleName)
+        val message = error.localizedMessage ?: error.javaClass.simpleName
+        // Dispose the peer and detach Firestore listeners before notifying owners.
+        // Callbacks may immediately start a replacement request/session.
         close(closeRemoteSession = true)
+        onError(message)
     }
 
     private fun stateLabel(state: PeerConnection.IceConnectionState): String = when (state) {
