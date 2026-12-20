@@ -90,12 +90,22 @@ class PairingRepository(
         }.awaitResult()
     }
 
-    suspend fun observePairedDevices(onDevices: (List<PairedDevice>) -> Unit): ListenerRegistration {
+    suspend fun observePairedDevices(
+        onDevices: (List<PairedDevice>) -> Unit,
+        onError: (String) -> Unit = {}
+    ): ListenerRegistration {
         val ownerUid = ensureSignedIn()
         return firestore.collection(PAIRS_COLLECTION)
             .whereEqualTo("ownerUid", ownerUid)
             .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
+                if (error != null) {
+                    onError(error.localizedMessage ?: "Gagal membaca daftar perangkat tertaut.")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) {
+                    onError("Data perangkat tertaut tidak tersedia.")
+                    return@addSnapshotListener
+                }
                 onDevices(snapshot.documents.filter { it.getString("status") == PAIR_ACTIVE }.mapNotNull { doc ->
                     val viewerUid = doc.getString("viewerUid") ?: return@mapNotNull null
                     PairedDevice(viewerUid, doc.getTimestamp("pairedAt")?.toDate()?.time)
@@ -104,12 +114,22 @@ class PairingRepository(
     }
 
     /** Observe camera devices linked to this viewer account. */
-    suspend fun observePairedCameras(onCameras: (List<PairedCamera>) -> Unit): ListenerRegistration {
+    suspend fun observePairedCameras(
+        onCameras: (List<PairedCamera>) -> Unit,
+        onError: (String) -> Unit = {}
+    ): ListenerRegistration {
         val viewerUid = ensureSignedIn()
         return firestore.collection(PAIRS_COLLECTION)
             .whereEqualTo("viewerUid", viewerUid)
             .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
+                if (error != null) {
+                    onError(error.localizedMessage ?: "Gagal membaca daftar kamera tertaut.")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) {
+                    onError("Data kamera tertaut tidak tersedia.")
+                    return@addSnapshotListener
+                }
                 onCameras(snapshot.documents
                     .filter { it.getString("status") == PAIR_ACTIVE }
                     .mapNotNull { doc ->
