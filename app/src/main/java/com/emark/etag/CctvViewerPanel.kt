@@ -74,19 +74,29 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
     val latestRequestListener by rememberUpdatedState(requestListener)
     val latestRequestId by rememberUpdatedState(requestId)
     val latestSignaling by rememberUpdatedState(signaling)
+    val releasedRenderers = remember {
+        java.util.Collections.newSetFromMap(java.util.IdentityHashMap<SurfaceViewRenderer, Boolean>())
+    }
+    fun releaseRendererSafely(view: SurfaceViewRenderer?) {
+        if (view == null) return
+        val shouldRelease = synchronized(releasedRenderers) { releasedRenderers.add(view) }
+        if (shouldRelease) runCatching { view.release() }
+    }
     fun clearCurrentAttempt(closeRemote: Boolean) {
         requestListener?.remove()
         requestListener = null
         val activeRenderer = renderer
         val activeTrack = remoteTrack
-        if (activeTrack != null && activeRenderer != null) {
-            runCatching { activeTrack.removeSink(activeRenderer) }
+        val activeCall = call
+        if (activeCall != null) {
+            activeCall.close(closeRemoteSession = closeRemote)
+        } else {
+            if (activeTrack != null && activeRenderer != null) {
+                runCatching { activeTrack.removeSink(activeRenderer) }
+            }
+            releaseRendererSafely(activeRenderer)
         }
-        if (activeRenderer != null) {
-            runCatching { activeRenderer.release() }
-            renderer = null
-        }
-        call?.close(closeRemoteSession = closeRemote)
+        renderer = null
         call = null
         remoteTrack = null
         requestId = null
@@ -219,6 +229,15 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
                                         onPairRevoked = {
                                             retryArmed = false
                                             status = "Akses CCTV telah dicabut oleh pemilik kamera."
+                                        },
+                                        beforePeerClose = {
+                                            val activeRenderer = latestRenderer
+                                            val activeTrack = latestRemoteTrack
+                                            if (activeTrack != null && activeRenderer != null) {
+                                                runCatching { activeTrack.removeSink(activeRenderer) }
+                                            }
+                                            releaseRendererSafely(activeRenderer)
+                                            renderer = null
                                         }
                                     )
                                     controllerRef.set(controller)
@@ -355,11 +374,15 @@ fun CctvViewerPanel(cameras: List<PairingRepository.PairedCamera>) {
             }
             val activeRenderer = latestRenderer
             val activeTrack = latestRemoteTrack
-            if (activeTrack != null && activeRenderer != null) {
-                runCatching { activeTrack.removeSink(activeRenderer) }
+            val activeCall = latestCall
+            if (activeCall != null) {
+                activeCall.close(closeRemoteSession = true)
+            } else {
+                if (activeTrack != null && activeRenderer != null) {
+                    runCatching { activeTrack.removeSink(activeRenderer) }
+                }
+                releaseRendererSafely(activeRenderer)
             }
-            if (activeRenderer != null) runCatching { activeRenderer.release() }
-            latestCall?.close(closeRemoteSession = true)
         }
     }
 
