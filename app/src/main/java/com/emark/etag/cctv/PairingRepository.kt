@@ -133,12 +133,8 @@ class PairingRepository(
             .whereEqualTo("ownerUid", ownerUid)
             .whereEqualTo("viewerUid", viewerUid)
 
-        // Firestore Android transactions read document references, not Query objects.
-        // Fetch candidate document references first, then re-read every document in the
-        // transaction so cleanup decisions use transaction snapshots.
-        val requestRefs = requestsQuery.get().awaitResult().documents.map { it.reference }
-        val sessionRefs = sessionsQuery.get().awaitResult().documents.map { it.reference }
-
+        // Revoke the pair first. This closes the authorization gate so Firestore
+        // Rules reject any new request/session before cleanup queries are executed.
         firestore.runTransaction { transaction ->
             val pair = transaction.get(pairRef)
             check(pair.exists()
@@ -146,20 +142,24 @@ class PairingRepository(
                 && pair.getString("viewerUid") == viewerUid
                 && pair.getString("status") == PAIR_ACTIVE
             ) { "Perangkat tertaut tidak ditemukan atau sudah dicabut." }
+            transaction.delete(pairRef)
+            true
+        }.awaitResult()
 
-            val requests = requestRefs.map { transaction.get(it) }
-            val sessions = sessionRefs.map { transaction.get(it) }
-            val writeCount = 1 + requests.size + sessions.size
-            check(writeCount <= 450) {
-                "Terlalu banyak sesi historis untuk dicabut sekaligus. Hubungi dukungan."
-            }
-
-            requests.forEach { request -> transaction.delete(request.reference) }
-            sessions.forEach { session ->
-                if (session.getString("status") != "closed"
-                    || session.getString("offerSdp") != null
-                    || session.getString("answerSdp") != null) {
-                    transaction.update(session.reference, mapOf(
+        // Firestore Android transactions do not support Query reads. Once the pair
+        // is revoked, these queries are stable against new authorized signaling writes.
+        val requests = requestsQuery.get().awaitResult().documents
+        val sessions = sessionsQuery.get().awaitResult().documents
+        val operations = mutableListOf<(com.google.firebase.firestore.WriteBatch) -> Unit>()
+        requests.forEach { request ->
+            operations += { batch -> batch.delete(request.reference) }
+        }
+        sessions.forEach { session ->
+            if (session.getString("status") != "closed"
+                || session.getString("offerSdp") != null
+                || session.getString("answerSdp") != null) {
+                operations += { batch ->
+                    batch.update(session.reference, mapOf(
                         "status" to "closed",
                         "updatedAt" to FieldValue.serverTimestamp(),
                         "offerSdp" to null,
@@ -167,9 +167,14 @@ class PairingRepository(
                     ))
                 }
             }
-            transaction.delete(pairRef)
-            true
-        }.awaitResult()
+        }
+
+        // Stay below Firestore's 500-write batch limit.
+        operations.chunked(450).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { operation -> operation(batch) }
+            batch.commit().awaitResult()
+        }
     }
 
     private fun String.sha256Hex(): String = MessageDigest.getInstance("SHA-256")
