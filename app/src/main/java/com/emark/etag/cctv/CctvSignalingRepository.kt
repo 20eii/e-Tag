@@ -73,17 +73,17 @@ class CctvSignalingRepository(
         ))
     }
 
-    fun observeCameraPresence(ownerUid: String, onChange: (Boolean?) -> Unit): ListenerRegistration {
+    fun observeCameraPresence(ownerUid: String, onChange: (Boolean?, Long?) -> Unit): ListenerRegistration {
         require(ownerUid.isNotBlank())
         return firestore.collection(PRESENCE).document(ownerUid).addSnapshotListener { snapshot, error ->
             if (error != null) {
-                onChange(null)
+                onChange(null, null)
                 return@addSnapshotListener
             }
             val updatedAt = snapshot?.getTimestamp("updatedAt")?.toDate()?.time
             val fresh = updatedAt != null && System.currentTimeMillis() - updatedAt <= PRESENCE_TTL_MS
             onChange(snapshot?.exists() == true && snapshot.getString("ownerUid") == ownerUid
-                && snapshot.getBoolean("standby") == true && fresh)
+                && snapshot.getBoolean("standby") == true && fresh, updatedAt)
         }
     }
 
