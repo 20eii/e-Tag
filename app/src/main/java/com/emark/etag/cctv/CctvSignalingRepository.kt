@@ -44,7 +44,8 @@ class CctvSignalingRepository(
         val sdp: String,
         val sdpMid: String?,
         val sdpMLineIndex: Int,
-        val revision: Int = 0
+        val revision: Int = 0,
+        val ufrag: String = ""
     )
 
     fun currentUid(): String = auth.currentUser?.uid
@@ -298,7 +299,7 @@ class CctvSignalingRepository(
     }
 
     suspend fun addIceCandidate(sessionId: String, fromCamera: Boolean, candidate: IceCandidate) {
-        require(candidate.sdp.isNotBlank())
+        require(candidate.sdp.isNotBlank() && candidate.ufrag.isNotBlank())
         val uid = requireUid()
         val session = firestore.collection(SESSIONS).document(sessionId).get().awaitResult()
         check(session.exists() && (session.getString("ownerUid") == uid || session.getString("viewerUid") == uid)) {
@@ -311,6 +312,7 @@ class CctvSignalingRepository(
             "sdpMid" to candidate.sdpMid,
             "sdpMLineIndex" to candidate.sdpMLineIndex,
             "revision" to candidate.revision,
+            "ufrag" to candidate.ufrag,
             "createdAt" to FieldValue.serverTimestamp()
         )
         firestore.collection(SESSIONS).document(sessionId).collection(collection)
@@ -329,10 +331,12 @@ class CctvSignalingRepository(
                 snapshot.documentChanges.forEach { change ->
                     val doc = change.document
                     val sdp = doc.getString("sdp") ?: return@forEach
+                    val ufrag = doc.getString("ufrag") ?: return@forEach
                     onCandidate(IceCandidate(
                         doc.id, sdp, doc.getString("sdpMid"),
                         (doc.getLong("sdpMLineIndex") ?: 0L).toInt(),
-                        (doc.getLong("revision") ?: 0L).toInt()
+                        (doc.getLong("revision") ?: 0L).toInt(),
+                        ufrag
                     ))
                 }
             }
